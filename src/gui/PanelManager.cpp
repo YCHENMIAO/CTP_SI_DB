@@ -5,13 +5,26 @@
 #include "gui/panels/ChartPanel.h"
 #include "gui/panels/MarketPanel.h"
 #include "gui/panels/SpreadPanel.h"
+#include "MarketDataViewService.h"
+#include "MinuteBarService.h"
+#include "VolumeProfileService.h"
+#include "FootprintService.h"
 
 #include <algorithm>
 
-PanelManager::PanelManager(CDataBuffer& dataBuffer, const std::vector<std::string>& contracts)
+PanelManager::PanelManager(CDataBuffer& dataBuffer, IndicatorEngine& indicator,
+                           MarketDataViewService& marketData,
+                           MinuteBarService& minuteBars,
+                           VolumeProfileService& volumeProfiles,
+                           FootprintService& footprints,
+                           const std::vector<std::string>& contracts)
     // 合约列表在这里复制，保证后续创建的行情和价差 Panel 引用始终有效，
     // 不依赖全局 contracts_map 后续是否变化。
-    : m_dataBuffer(dataBuffer), m_contracts(contracts)
+    : m_dataBuffer(dataBuffer), m_indicator(indicator), m_marketData(marketData),
+      m_minuteBars(minuteBars),
+      m_volumeProfiles(volumeProfiles),
+      m_footprints(footprints),
+      m_contracts(contracts)
 {
 }
 
@@ -25,16 +38,19 @@ void PanelManager::Create(PanelType type)
     switch (type)
     {
     case PanelType::Market:
-        m_panels.push_back(std::make_unique<MarketPanel>(id, m_dataBuffer, m_contracts));
+        m_panels.push_back(std::make_unique<MarketPanel>(id, m_marketData,
+                                                        m_minuteBars,
+                                                        m_volumeProfiles,
+                                                        m_footprints,
+                                                        m_contracts));
         break;
     case PanelType::Chart:
-        // TODO(下一阶段)：ChartPanel 需要行情/指标时，在构造函数中显式注入，
-        // 不要从 Panel 内部访问全局 g_pDataBuffer。
-        m_panels.push_back(std::make_unique<ChartPanel>(id));
+        m_panels.push_back(std::make_unique<ChartPanel>(id, m_marketData, m_contracts));
         break;
     case PanelType::Spread:
         m_panels.push_back(std::make_unique<SpreadPanel>(
-            id, m_dataBuffer, m_contracts, GuiConfig::kDefaultSpreadStatsWindow));
+            id, m_marketData, m_indicator, m_contracts,
+            GuiConfig::kDefaultSpreadStatsWindow));
         break;
     }
 }

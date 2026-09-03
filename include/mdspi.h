@@ -3,6 +3,10 @@
 #include <string>
 #include <vector>
 #include <sstream>
+#include <chrono>
+#include "MarketTick.h"
+class CDataBuffer;
+struct PipelineConfig { std::chrono::microseconds strategySpinBudget{50}; };
 
 
 
@@ -11,7 +15,7 @@ using namespace std;
 class MdSpi :public CThostFtdcMdSpi {
 public:
 	///错误应答
-	MdSpi(CThostFtdcMdApi* mdapi);
+	MdSpi(CThostFtdcMdApi* mdapi, CDataBuffer& buffer, const TickValidationConfig& validation, const PipelineConfig& pipeline);
 	~MdSpi();
 	virtual void OnRspError(CThostFtdcRspInfoField* pRspInfo, int nRequestID, bool bIsLast);
 	virtual void OnHeartBeatWarning(int nTimeLapse);
@@ -40,8 +44,12 @@ public:
 	void ReqUserLogin();
 	void SubscribeMarketData(const std::vector<std::string>& instruments);
 	bool IsErrorRspInfo(CThostFtdcRspInfoField* pRspInfo);
+	bool dispatchTick(const MarketTick& tick);
 private:
 	CThostFtdcMdApi* mdapi;
+	CDataBuffer& buffer_;
+	TickValidationConfig validation_;
+	PipelineConfig pipeline_;
 	CThostFtdcTraderApi* tdapi = nullptr;
 	CThostFtdcReqUserLoginField* loginField = nullptr;
 };

@@ -1,191 +1,167 @@
 #include "indicator.h"
-
 #include <algorithm>
 #include <cmath>
-#include <cstdlib>
-#include <string>
 
-CIndicator::CIndicator(std::size_t maxSpreadCount)
-	: m_maxSpreadCount(std::max<std::size_t>(maxSpreadCount, 2))
-{
+IndicatorEngine::IndicatorEngine(const IndicatorConfig &c) : config_(c) {
+  config_.volatilityWindow = std::max<std::size_t>(c.volatilityWindow, 2);
 }
-
-CIndicator::~CIndicator()
-{
+bool IndicatorEngine::GetMidprice(const MarketTick &t, double &v) {
+  if (!std::isfinite(t.bidPrice1) || !std::isfinite(t.askPrice1) ||
+      t.bidPrice1 <= 0 || t.askPrice1 < t.bidPrice1)
+    return false;
+  v = MidPrice(t);
+  return std::isfinite(v);
 }
-
-uint64_t CIndicator::GetDateTime(const CThostFtdcDepthMarketDataField& stTick)
-{
-	std::string tradingDay = stTick.TradingDay;
-	std::string updateTime = stTick.UpdateTime;
-
-	if (tradingDay.empty() || updateTime.size() < 8)
-	{
-		return 0;
-	}
-
-	std::string compactTime = updateTime;
-	compactTime.erase(2, 1);
-	compactTime.erase(4, 1);
-
-	const std::string datetime = tradingDay + compactTime + std::to_string(stTick.UpdateMillisec);
-	return static_cast<uint64_t>(std::strtoull(datetime.c_str(), nullptr, 10));
+bool IndicatorEngine::Getspread(const MarketTick &t, double &v) {
+  if (!GetMidprice(t, v))
+    return false;
+  v = t.askPrice1 - t.bidPrice1;
+  return true;
 }
-
-bool CIndicator::GetMidprice(const CThostFtdcDepthMarketDataField& stTick, double& dMidPrice)
-{
-	if (stTick.BidPrice1 <= 0 || stTick.AskPrice1 <= 0 || stTick.AskPrice1 < stTick.BidPrice1)
-	{
-		return false;
-	}
-
-	dMidPrice = (stTick.BidPrice1 + stTick.AskPrice1) / 2.0;
-	return true;
+bool IndicatorEngine::Getmeanprice(const std::vector<double> &v, double &o) {
+  if (v.empty())
+    return false;
+  double s = 0;
+  for (double x : v)
+    s += x;
+  o = s / v.size();
+  return true;
 }
-
-bool CIndicator::Getmeanprice(const std::vector<double>& values, double& dMean)
-{
-	if (values.empty())
-	{
-		return false;
-	}
-
-	double sum = 0.0;
-	for (double value : values)
-	{
-		sum += value;
-	}
-	dMean = sum / static_cast<double>(values.size());
-	return true;
+bool IndicatorEngine::Getstd(const std::vector<double> &v, double &o) {
+  if (v.size() < 2)
+    return false;
+  double m = 0;
+  Getmeanprice(v, m);
+  double s = 0;
+  for (double x : v)
+    s += (x - m) * (x - m);
+  o = std::sqrt(std::max(0.0, s / (v.size() - 1)));
+  return true;
 }
-
-bool CIndicator::Getstd(const std::vector<double>& values, double& dStd)
-{
-	if (values.size() < 2)
-	{
-		return false;
-	}
-
-	double mean = 0.0;
-	if (!Getmeanprice(values, mean))
-	{
-		return false;
-	}
-
-	double squareSum = 0.0;
-	for (double value : values)
-	{
-		const double diff = value - mean;
-		squareSum += diff * diff;
-	}
-
-	dStd = std::sqrt(squareSum / static_cast<double>(values.size() - 1));
-	return true;
+bool IndicatorEngine::Get_Mon_spread(const MarketTick &a, const MarketTick &b,
+                                     double &o) {
+  double x, y;
+  if (!GetMidprice(a, x) || !GetMidprice(b, y))
+    return false;
+  o = x - y;
+  return true;
 }
-
-bool CIndicator::Getspread(const CThostFtdcDepthMarketDataField& stTick, double& dSpread)
-{
-	if (stTick.BidPrice1 <= 0 || stTick.AskPrice1 <= 0 || stTick.AskPrice1 < stTick.BidPrice1)
-	{
-		return false;
-	}
-
-	dSpread = stTick.AskPrice1 - stTick.BidPrice1;
-
-	return true;
+bool IndicatorEngine::GetSellABuyBSpread(const MarketTick &a,
+                                         const MarketTick &b, double &o) {
+  double x, y;
+  if (!GetMidprice(a, x) || !GetMidprice(b, y))
+    return false;
+  o = a.askPrice1 - b.bidPrice1;
+  return std::isfinite(o);
 }
-
-bool CIndicator::Get_Mon_spread(const CThostFtdcDepthMarketDataField& stTickA, const CThostFtdcDepthMarketDataField& stTickB, double& dMonSpread)
-{
-	double midA = 0.0;
-	double midB = 0.0;
-	if (!GetMidprice(stTickA, midA) || !GetMidprice(stTickB, midB))
-	{
-		return false;
-	}
-
-	dMonSpread = midA - midB;
-	return true;
+bool IndicatorEngine::GetBuyASellBSpread(const MarketTick &a,
+                                         const MarketTick &b, double &o) {
+  double x, y;
+  if (!GetMidprice(a, x) || !GetMidprice(b, y))
+    return false;
+  o = a.bidPrice1 - b.askPrice1;
+  return std::isfinite(o);
 }
-
-namespace
-{
-// 两种盘口月差都依赖完整、有限且未交叉的买一卖一报价。
-bool HasValidTopBook(const CThostFtdcDepthMarketDataField& tick)
-{
-	return std::isfinite(tick.BidPrice1) && std::isfinite(tick.AskPrice1) &&
-		tick.BidPrice1 > 0 && tick.AskPrice1 > 0 && tick.AskPrice1 >= tick.BidPrice1;
+void IndicatorEngine::pushRollingReturn(RollingStats &s, double v) {
+  if (s.values.size() == s.capacity) {
+    double old = s.values.front();
+    s.values.pop_front();
+    s.sum -= old;
+    s.sumSquares -= old * old;
+  }
+  s.values.push_back(v);
+  s.sum += v;
+  s.sumSquares += v * v;
 }
+double IndicatorEngine::rollingVariance(const RollingStats &s) {
+  if (s.values.size() < 2)
+    return 0;
+  double n = s.values.size();
+  return std::max(0.0, (s.sumSquares - s.sum * s.sum / n) / (n - 1));
 }
-
-bool CIndicator::GetSellABuyBSpread(const CThostFtdcDepthMarketDataField& stTickA,
-	const CThostFtdcDepthMarketDataField& stTickB, double& dSpread)
-{
-	if (!HasValidTopBook(stTickA) || !HasValidTopBook(stTickB))
-	{
-		return false;
-	}
-
-	dSpread = stTickA.AskPrice1 - stTickB.BidPrice1;
-	return std::isfinite(dSpread);
+double IndicatorEngine::rollingVolatility(const RollingStats &s) {
+  return std::sqrt(rollingVariance(s));
 }
-
-bool CIndicator::GetBuyASellBSpread(const CThostFtdcDepthMarketDataField& stTickA,
-	const CThostFtdcDepthMarketDataField& stTickB, double& dSpread)
-{
-	if (!HasValidTopBook(stTickA) || !HasValidTopBook(stTickB))
-	{
-		return false;
-	}
-
-	dSpread = stTickA.BidPrice1 - stTickB.AskPrice1;
-	return std::isfinite(dSpread);
+bool IndicatorEngine::updateInstrumentWindow(InstrumentState &s,
+                                             const MarketTick &t) {
+  if (t.tickId == s.lastTickId || t.eventTimeMs <= s.lastEventTimeMs)
+    return false;
+  double mid;
+  if (!GetMidprice(t, mid))
+    return false;
+  if (s.lastMidPrice > 0)
+    pushRollingReturn(s.returns, std::log(mid / s.lastMidPrice));
+  s.latest = t;
+  s.lastTickId = t.tickId;
+  s.lastEventTimeMs = t.eventTimeMs;
+  s.lastMidPrice = mid;
+  return true;
 }
-
-bool CIndicator::GetSingleVol(const CDataBuffer& dataBuffer, const std::string& instrumentID, std::size_t window, double& dVol)
-{
-	std::vector<CThostFtdcDepthMarketDataField> ticks;
-	if (!dataBuffer.GetRecentTicks(instrumentID, window, ticks))
-	{
-		return false;
-	}
-
-	std::vector<double> midPrices;
-	midPrices.reserve(ticks.size());
-	for (const CThostFtdcDepthMarketDataField& tick : ticks)
-	{
-		double midPrice = 0.0;
-		if (GetMidprice(tick, midPrice))
-		{
-			midPrices.push_back(midPrice);
-		}
-	}
-
-	return Getstd(midPrices, dVol);
+void IndicatorEngine::onTick(const MarketTick &t) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  auto &s = instruments_[t.symbol];
+  s.returns.capacity = config_.volatilityWindow;
+  if (updateInstrumentWindow(s, t))
+    updateAffectedSpreads(t.symbol);
 }
-
-bool CIndicator::UpdateMonSpread(const CDataBuffer& dataBuffer, const std::string& codeA, const std::string& codeB, std::size_t window, double& dSpread, double& dVol)
-{
-	CThostFtdcDepthMarketDataField tickA;
-	CThostFtdcDepthMarketDataField tickB;
-	if (!dataBuffer.GetTick(codeA, tickA) || !dataBuffer.GetTick(codeB, tickB))
-	{
-		return false;
-	}
-	if (!Get_Mon_spread(tickA, tickB, dSpread))
-	{
-		return false;
-	}
-
-	std::lock_guard<std::mutex> lock(m_lockIndicator);
-	std::vector<double>& spreadSeries = m_mapMonSpreadSeries[SpreadKey(codeA, codeB)];
-	spreadSeries.push_back(dSpread);
-	if (spreadSeries.size() > m_maxSpreadCount)
-	{
-		spreadSeries.erase(spreadSeries.begin());
-	}
-
-	const std::size_t count = std::min(window, spreadSeries.size());
-	std::vector<double> recentSpreads(spreadSeries.end() - count, spreadSeries.end());
-	return Getstd(recentSpreads, dVol);
+bool IndicatorEngine::calculateExecutableSpread(const MarketTick &a,
+                                                const MarketTick &b,
+                                                SpreadDirection d, double &o) {
+  switch (d) {
+  case SpreadDirection::MidA_MidB:
+    return Get_Mon_spread(a, b, o);
+  case SpreadDirection::SellA_BuyB:
+    return GetSellABuyBSpread(a, b, o);
+  case SpreadDirection::BuyA_SellB:
+    return GetBuyASellBSpread(a, b, o);
+  }
+  return false;
+}
+void IndicatorEngine::updateAffectedSpreads(std::string_view symbol) {
+  for (auto &d : spreads_) {
+    if (d.legA != symbol && d.legB != symbol)
+      continue;
+    auto a = instruments_.find(d.legA), b = instruments_.find(d.legB);
+    if (a == instruments_.end() || b == instruments_.end())
+      continue;
+    double value;
+    if (calculateExecutableSpread(a->second.latest, b->second.latest,
+                                  d.direction, value)) {
+      auto &s = signals_[d.key];
+      s.key = d.key;
+      s.eventTimeMs =
+          std::max(a->second.lastEventTimeMs, b->second.lastEventTimeMs);
+      s.spread = value;
+      s.volatility = std::max(rollingVolatility(a->second.returns),
+                              rollingVolatility(b->second.returns));
+      s.ready = a->second.returns.values.size() >= config_.volatilityWindow &&
+                b->second.returns.values.size() >= config_.volatilityWindow;
+    }
+  }
+}
+bool IndicatorEngine::latestSignal(std::string_view k,
+                                   SignalSnapshot &o) const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  auto i = signals_.find(k);
+  if (i == signals_.end())
+    return false;
+  o = i->second;
+  return true;
+}
+bool IndicatorEngine::latestInstrumentStats(std::string_view k,
+                                            InstrumentSnapshot &o) const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  auto i = instruments_.find(k);
+  if (i == instruments_.end())
+    return false;
+  o.tick = i->second.latest;
+  o.returnCount = i->second.returns.values.size();
+  o.volatility = rollingVolatility(i->second.returns);
+  o.ready = o.returnCount >= config_.volatilityWindow;
+  return true;
+}
+void IndicatorEngine::configureSpreads(std::vector<SpreadDefinition> v) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  spreads_ = std::move(v);
+  signals_.clear();
 }

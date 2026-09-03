@@ -1,0 +1,154 @@
+// DolphinDB 跨 DFS 数据库查询及函数视图测试。
+//
+// 测试内容：
+//   1. 创建 dfs://cross_db_trade_test 和 dfs://cross_db_instrument_test；
+//   2. 分别写入成交数据和合约信息；
+//   3. 通过 loadTable 获取两个库中的表句柄；
+//   4. 使用 SQL JOIN 和 ej 做跨库等值关联；
+//   5. 注册一个跨库函数视图，并测试直接调用和 SELECT FROM 调用；
+//   6. 校验结果，并按 cleanupAfterTest 决定是否删除视图和测试库。
+//
+// 注意：addFunctionView/dropFunctionView 需要管理员或 VIEW_OWNER 权限。
+
+tradeDbPath="dfs://cross_db_trade_test";
+instrumentDbPath="dfs://cross_db_instrument_test";
+cleanupAfterTest=true;
+viewName="crossDbTradeTestView";
+
+// 安全保护：本脚本只允许删除名称固定的测试库。
+if(tradeDbPath!="dfs://cross_db_trade_test" or instrumentDbPath!="dfs://cross_db_instrument_test"){
+    throw "Refusing to operate on unexpected database paths";
+};
+
+// 保证脚本可重复运行。
+existingViewNames=exec name from getFunctionViews();
+if(viewName in existingViewNames){
+    dropFunctionView(viewName);
+};
+if(existsDatabase(tradeDbPath)){
+    dropDatabase(tradeDbPath);
+};
+if(existsDatabase(instrumentDbPath)){
+    dropDatabase(instrumentDbPath);
+};
+
+symbols=`IF2609`IH2609`rb2610;
+
+// 库一：成交表。
+tradeDb=database(tradeDbPath,VALUE,symbols,engine=`TSDB);
+tradeSchema=table(
+    array(SYMBOL,0) as symbol,
+    array(TIMESTAMP,0) as eventTime,
+    array(DOUBLE,0) as price,
+    array(INT,0) as volume
+);
+tradeDb.createPartitionedTable(
+    tradeSchema,`trades,`symbol,,`symbol`eventTime
+);
+
+tradeData=table(
+    `IF2609`IF2609`IH2609`rb2610 as symbol,
+    [2026.09.01T09:30:00.000,2026.09.01T09:31:00.000,
+     2026.09.01T09:30:30.000,2026.09.01T09:32:00.000] as eventTime,
+    [4100.0,4102.5,2750.0,3210.0] as price,
+    [2,3,1,5] as volume
+);
+loadTable(tradeDbPath,`trades).append!(tradeData);
+
+// 库二：合约信息表。为了让分布式等值连接更直观，也按 symbol 分区。
+instrumentDb=database(instrumentDbPath,VALUE,symbols,engine=`TSDB);
+instrumentSchema=table(
+    array(SYMBOL,0) as symbol,
+    array(STRING,0) as productName,
+    array(DOUBLE,0) as multiplier
+);
+instrumentDb.createPartitionedTable(
+    instrumentSchema,`instruments,`symbol,,`symbol
+);
+
+instrumentData=table(
+    symbols as symbol,
+    ["CSI 300 Index","SSE 50 Index","Rebar"] as productName,
+    [300.0,300.0,10.0] as multiplier
+);
+loadTable(instrumentDbPath,`instruments).append!(instrumentData);
+
+// 跨库查询的关键：分别加载两个数据库中的表，之后像普通表一样关联。
+trades=loadTable(tradeDbPath,`trades);
+instruments=loadTable(instrumentDbPath,`instruments);
+
+sqlResult=select
+    t.symbol,
+    i.productName,
+    t.eventTime,
+    t.price,
+    t.volume,
+    t.price*t.volume*i.multiplier as notional
+from trades as t
+inner join instruments as i on t.symbol=i.symbol
+order by t.eventTime;
+
+print("SQL JOIN cross-database result:");
+print(sqlResult);
+
+// DFS 分区表的连接必须放在 SQL 查询中执行，不能直接写成
+// ejResult=ej(trades,instruments,`symbol)。后者会触发 S02019。
+ejResult=select * from ej(trades,instruments,`symbol);
+print("ej cross-database row count: "+string(rows(ejResult)));
+
+// 自动验证：成交表有 4 行，且每个 symbol 都能在合约表中匹配。
+if(rows(sqlResult)!=4 or rows(ejResult)!=4){
+    throw "Cross-database query test failed: expected 4 joined rows";
+};
+print("PASS: cross-database query returned 4 rows.");
+
+// 函数视图不是物化表；每次调用都会实时读取两个 DFS 库并执行关联。
+// 数据库路径写在函数内部，避免依赖创建视图时所在会话的局部变量。
+def crossDbTradeTestView(){
+    viewTrades=loadTable("dfs://cross_db_trade_test",`trades);
+    viewInstruments=loadTable("dfs://cross_db_instrument_test",`instruments);
+
+    return select
+        t.symbol,
+        i.productName,
+        t.eventTime,
+        t.price,
+        t.volume,
+        i.multiplier,
+        t.price*t.volume*i.multiplier as notional
+    from viewTrades as t
+    inner join viewInstruments as i on t.symbol=i.symbol;
+};
+
+addFunctionView(crossDbTradeTestView);
+print("Registered function view: "+viewName);
+
+// 测试一：像函数一样直接调用视图。
+viewResult=crossDbTradeTestView();
+if(rows(viewResult)!=4){
+    throw "Function view test failed: expected 4 rows";
+};
+
+// 测试二：把返回表的函数视图放在 FROM 后，再叠加过滤和排序。
+viewSelectResult=select *
+from crossDbTradeTestView()
+where symbol=`IF2609
+order by eventTime;
+
+print("SELECT FROM function view result:");
+print(viewSelectResult);
+
+if(rows(viewSelectResult)!=2){
+    throw "SELECT FROM function view test failed: expected 2 IF2609 rows";
+};
+print("PASS: cross-database function view works.");
+
+if(cleanupAfterTest){
+    dropFunctionView(viewName);
+    dropDatabase(tradeDbPath);
+    dropDatabase(instrumentDbPath);
+    print("Test function view and databases removed.");
+}else{
+    print("Test function view retained: "+viewName);
+    print("Test databases retained: "+tradeDbPath+", "+instrumentDbPath);
+};

@@ -1,66 +1,78 @@
-#ifndef INDICATOR_H
-#define INDICATOR_H
-
-#include "DataBuffer.h"
-#include "ThostFtdcUserApiStruct.h"
-
-#include <cstdint>
+#pragma once
+#include "MarketTick.h"
 #include <cstddef>
+#include <cstdint>
+#include <deque>
 #include <map>
 #include <mutex>
 #include <string>
-#include <utility>
+#include <string_view>
 #include <vector>
 
-struct Values
-{
-	uint64_t qwDataTime;
-	double dValue;
+struct IndicatorConfig {
+  std::size_t volatilityWindow = 10000;
+};
+struct RollingStats {
+  std::deque<double> values;
+  double sum = 0.0;
+  double sumSquares = 0.0;
+  std::size_t capacity = 10000;
+};
+struct InstrumentState {
+  MarketTick latest{};
+  TickId lastTickId = 0;
+  std::int64_t lastEventTimeMs = 0;
+  double lastMidPrice = 0.0;
+  RollingStats returns;
+};
+enum class SpreadDirection { MidA_MidB, SellA_BuyB, BuyA_SellB };
+struct SpreadDefinition {
+  std::string key, legA, legB;
+  SpreadDirection direction = SpreadDirection::MidA_MidB;
+};
+struct SignalSnapshot {
+  std::string key;
+  std::int64_t eventTimeMs = 0;
+  double spread = 0.0, volatility = 0.0;
+  bool ready = false;
+};
+struct InstrumentSnapshot {
+  MarketTick tick{};
+  double volatility = 0.0;
+  std::size_t returnCount = 0;
+  bool ready = false;
 };
 
-class CIndicator
-{
+class IndicatorEngine {
 public:
-	explicit CIndicator(std::size_t maxSpreadCount = 1000);
-	~CIndicator();
-
-	static uint64_t GetDateTime(const CThostFtdcDepthMarketDataField& stTick);
-
-	// 获取单个 tick 的盘口中间价：(BidPrice1 + AskPrice1) / 2。
-	static bool GetMidprice(const CThostFtdcDepthMarketDataField& stTick, double& dMidPrice);
-
-	// 获取数值序列的平均值。
-	static bool Getmeanprice(const std::vector<double>& values, double& dMean);
-
-	// 获取数值序列的样本标准差，分母为 n - 1。
-	static bool Getstd(const std::vector<double>& values, double& dStd);
-
-	// 获取单个 tick 的盘口价差：AskPrice1 - BidPrice1。
-	static bool Getspread(const CThostFtdcDepthMarketDataField& stTick, double& dSpread);
-
-	// 获取一个时点的月差，方向为 stTickA - stTickB，价格口径使用 MidPrice。
-	static bool Get_Mon_spread(const CThostFtdcDepthMarketDataField& stTickA, const CThostFtdcDepthMarketDataField& stTickB, double& dMonSpread);
-
-	// 盘口月差：A 的卖一价（Ask1）减 B 的买一价（Bid1）。
-	static bool GetSellABuyBSpread(const CThostFtdcDepthMarketDataField& stTickA,
-		const CThostFtdcDepthMarketDataField& stTickB, double& dSpread);
-
-	// 盘口月差：A 的买一价（Bid1）减 B 的卖一价（Ask1）。
-	static bool GetBuyASellBSpread(const CThostFtdcDepthMarketDataField& stTickA,
-		const CThostFtdcDepthMarketDataField& stTickB, double& dSpread);
-
-	// 获取单品种最近 window 个 MidPrice 的实时波动率。
-	bool GetSingleVol(const CDataBuffer& dataBuffer, const std::string& instrumentID, std::size_t window, double& dVol);
-
-	// 更新 codeA-codeB 的月差序列，并输出最新月差和最近 window 个月差的实时波动率。
-	bool UpdateMonSpread(const CDataBuffer& dataBuffer, const std::string& codeA, const std::string& codeB, std::size_t window, double& dSpread, double& dVol);
+  explicit IndicatorEngine(const IndicatorConfig &config = {});
+  void onTick(const MarketTick &);
+  bool latestSignal(std::string_view, SignalSnapshot &) const;
+  bool latestInstrumentStats(std::string_view, InstrumentSnapshot &) const;
+  void configureSpreads(std::vector<SpreadDefinition>);
+  static bool GetMidprice(const MarketTick &, double &);
+  static bool Getspread(const MarketTick &, double &);
+  static bool Getmeanprice(const std::vector<double> &, double &);
+  static bool Getstd(const std::vector<double> &, double &);
+  static bool Get_Mon_spread(const MarketTick &, const MarketTick &, double &);
+  static bool GetSellABuyBSpread(const MarketTick &, const MarketTick &,
+                                 double &);
+  static bool GetBuyASellBSpread(const MarketTick &, const MarketTick &,
+                                 double &);
 
 private:
-	using SpreadKey = std::pair<std::string, std::string>;
-
-	std::map<SpreadKey, std::vector<double>> m_mapMonSpreadSeries;
-	std::mutex m_lockIndicator;
-	std::size_t m_maxSpreadCount;
+  bool updateInstrumentWindow(InstrumentState &, const MarketTick &);
+  void updateAffectedSpreads(std::string_view);
+  void pushRollingReturn(RollingStats &, double);
+  static double rollingVariance(const RollingStats &);
+  static double rollingVolatility(const RollingStats &);
+  static bool calculateExecutableSpread(const MarketTick &, const MarketTick &,
+                                        SpreadDirection, double &);
+  IndicatorConfig config_;
+  mutable std::mutex mutex_;
+  std::map<std::string, InstrumentState, std::less<>> instruments_;
+  std::vector<SpreadDefinition> spreads_;
+  std::map<std::string, SignalSnapshot, std::less<>> signals_;
 };
 
-#endif
+using CIndicator = IndicatorEngine;

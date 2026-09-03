@@ -7,7 +7,11 @@
 #include <vector>
 
 class CDataBuffer;
-class CIndicator;
+class IndicatorEngine;
+class MarketDataViewService;
+class MinuteBarService;
+class VolumeProfileService;
+class FootprintService;
 
 // GUI 应用外壳：只管理 GLFW、ImGui、帧循环、顶部菜单和 PanelManager。
 // 具体行情或策略视图不得重新放回此类，应实现为新的 IPanel。
@@ -15,8 +19,9 @@ class GuiApp
 {
 public:
     // 当前 indicator 参数为兼容 main.cpp 的既有构造方式而保留。
-    // TODO(下一阶段)：ChartPanel 接入指标后，由 PanelManager 明确注入所需依赖。
-    GuiApp(CDataBuffer& dataBuffer, CIndicator& indicator);
+    GuiApp(CDataBuffer& dataBuffer, IndicatorEngine& indicator,
+           MarketDataViewService& marketData, MinuteBarService& minuteBars,
+           VolumeProfileService& volumeProfiles, FootprintService& footprints);
     ~GuiApp();
 
     bool Initialize(); // 创建 GLFW/OpenGL/ImGui 资源。

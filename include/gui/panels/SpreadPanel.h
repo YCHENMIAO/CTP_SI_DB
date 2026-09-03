@@ -3,18 +3,20 @@
 
 #include "gui/BasePanel.h"
 #include "gui/PlotAxis.h"
-#include "ThostFtdcUserApiStruct.h"
+#include "MarketTick.h"
 
 #include <string>
 #include <vector>
 
-class CDataBuffer;
+class MarketDataViewService;
+class IndicatorEngine;
 
 // 双合约月差面板。候选选择必须经“确定”后才替换当前绘图组合。
 class SpreadPanel final : public BasePanel
 {
 public:
-    SpreadPanel(std::uint64_t id, CDataBuffer& dataBuffer,
+    SpreadPanel(std::uint64_t id, MarketDataViewService& marketData,
+                IndicatorEngine& indicator,
                 const std::vector<std::string>& contracts,
                 std::size_t statsWindow);
 
@@ -29,7 +31,7 @@ private:
     struct TimedTick
     {
         double timestamp = 0.0;
-        CThostFtdcDepthMarketDataField tick{};
+        MarketTick tick{};
     };
 
     void RenderContent() override;
@@ -40,16 +42,17 @@ private:
     void RenderStatisticLines(bool meanValid, double mean,
                               bool volatilityValid, double volatility) const;
     void BuildSpreadSeries(std::vector<double>& timestamps,
-                           std::vector<double>& spreads) const;
-    bool CalculateSpread(const CThostFtdcDepthMarketDataField& tickA,
-                         const CThostFtdcDepthMarketDataField& tickB,
+                           std::vector<double>& spreads);
+    bool CalculateSpread(const MarketTick& tickA,
+                         const MarketTick& tickB,
                          double& spread) const;
     void UpdateAxes(const std::vector<double>& timestamps,
                     const std::vector<double>& spreads);
     void ResetAxes();
     const char* PriceModeLabel() const;
 
-    CDataBuffer& m_dataBuffer;
+    MarketDataViewService& m_marketData;
+    IndicatorEngine& m_indicator;
     const std::vector<std::string>& m_contracts;
     std::string m_candidateLegA;
     std::string m_candidateLegB;
@@ -57,6 +60,9 @@ private:
     std::string m_confirmedLegB;
     SpreadPriceMode m_priceMode = SpreadPriceMode::MidPrice;
     std::size_t m_statsWindow;
+    std::size_t m_tickLimit = 1000;
+    std::size_t m_legRequestLimit = 2000;
+    std::string m_dataStatus;
     bool m_showMeanLine = false;
     bool m_showVolatilityLines = false;
     PlotAxisState m_xAxis;

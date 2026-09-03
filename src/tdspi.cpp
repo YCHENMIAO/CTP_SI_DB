@@ -1,4 +1,5 @@
 #include "tdspi.h"
+#include "InstrumentMetadata.h"
 #include <iostream>
 #include "ThostFtdcTraderApi.h"
 #include "ThostFtdcUserApiStruct.h"
@@ -143,6 +144,7 @@ void TdSpi::OnRspSettlementInfoConfirm(CThostFtdcSettlementInfoConfirmField* pSe
 void TdSpi::ReqQryInstrument()
 {
 	g_mapInstruments.clear();
+	metadata_.clear();
 	CThostFtdcQryInstrumentField req;
 	memset(&req, 0, sizeof(req));
 	//strcpy_s(req.InstrumentID, INSTRUMENT_ID);
@@ -157,6 +159,8 @@ void TdSpi::OnRspQryInstrument(CThostFtdcInstrumentField* pInstrument, CThostFtd
 		//printf("%s.%s %s\n", pInstrument->ExchangeID, pInstrument->InstrumentID, pInstrument->InstrumentName);
 		//cerr << "所有合约已经查询完毕" << endl;
 		g_mapInstruments[pInstrument->InstrumentID] = *pInstrument;
+		metadata_.setInstrument(pInstrument->InstrumentID, pInstrument->PriceTick,
+		                        pInstrument->VolumeMultiple);
 	
 	}
 	if (bIsLast && !IsErrorRspInfo(pRspInfo))

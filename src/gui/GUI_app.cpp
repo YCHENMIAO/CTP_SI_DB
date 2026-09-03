@@ -1,6 +1,9 @@
 #include "gui/GUI_APP.h"
 
 #include "DataBuffer.h"
+#include "MarketDataViewService.h"
+#include "MinuteBarService.h"
+#include "VolumeProfileService.h"
 
 #include <GLFW/glfw3.h>
 #include "imgui.h"
@@ -53,10 +56,14 @@ const char* GetAccountValue(const char* key)
 }
 }
 
-GuiApp::GuiApp(CDataBuffer& dataBuffer, CIndicator&)
+GuiApp::GuiApp(CDataBuffer& dataBuffer, IndicatorEngine& indicator,
+               MarketDataViewService& marketData, MinuteBarService& minuteBars,
+               VolumeProfileService& volumeProfiles, FootprintService& footprints)
     // 成员按声明顺序初始化：先得到稳定的 m_contracts，再让 PanelManager 复制它。
     // indicator 暂未由应用外壳使用，为保持 main.cpp 现有接口暂时保留参数。
-    : m_contracts(GetContracts()), m_panelManager(dataBuffer, m_contracts)
+    : m_contracts(GetContracts()),
+      m_panelManager(dataBuffer, indicator, marketData, minuteBars,
+                     volumeProfiles, footprints, m_contracts)
 {
 }
 

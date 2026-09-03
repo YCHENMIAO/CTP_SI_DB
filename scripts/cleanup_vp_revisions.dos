@@ -1,0 +1,20 @@
+// Optional offline compaction. Stop the VP reconciler before running.
+// The guard and exact path check prevent accidental deletion elsewhere.
+confirmCleanup = false;
+dbPath = "dfs://market_tick";
+if(dbPath != "dfs://market_tick") throw "Unexpected database target";
+if(!confirmCleanup) throw "Dry run only: set confirmCleanup=true to delete obsolete VP revisions";
+
+vp = loadTable(dbPath, `vp_1m);
+manifest = loadTable(dbPath, `vp_1m_manifest);
+latest = select max(revision) as currentRevision
+         from manifest group by symbol,barStart;
+
+for(i in 0:rows(latest)) {
+    sym = latest.symbol[i];
+    bs = latest.barStart[i];
+    currentRevision = latest.currentRevision[i];
+    delete from vp where symbol=sym,barStart=bs,revision<currentRevision;
+    delete from manifest where symbol=sym,barStart=bs,revision<currentRevision;
+}
+select count(*) as retainedManifestRows from manifest;

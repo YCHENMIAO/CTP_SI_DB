@@ -1,7 +1,7 @@
 #include"mdspi.h"
 #include"tdspi.h"
 #include"DataBuffer.h"
-#include"indicator.h"
+#include"RuntimeMetrics.h"
 #include<iostream>
 #include"ThostFtdcUserApiStruct.h"
 #include<map>
@@ -31,12 +31,6 @@ extern vector<pair<string, string>> g_vctIFSpreads;
 extern map<string, CThostFtdcInstrumentField> g_mapInstruments;
 extern map<string, string> accountConfig_map;
 extern std::map<std::string, std::string> contracts_map;
-extern CDataBuffer* g_pDataBuffer;
-extern CIndicator* g_pCIndicator;
-
-constexpr std::size_t INDICATOR_WINDOW = 100;
-constexpr const char* LEG_A = "si2609";
-constexpr const char* LEG_B = "si2611";
 
 using namespace std;
 
@@ -59,7 +53,7 @@ static std::vector<std::string> SplitInstrumentList(const std::string& text)
 	return instruments;
 }
 
-MdSpi::MdSpi(CThostFtdcMdApi* mdapi) :mdapi(mdapi)
+MdSpi::MdSpi(CThostFtdcMdApi* mdapi, CDataBuffer& buffer, const TickValidationConfig& validation, const PipelineConfig& pipeline) :mdapi(mdapi), buffer_(buffer), validation_(validation), pipeline_(pipeline)
 {
 
 }
@@ -184,63 +178,19 @@ void MdSpi::OnRtnDepthMarketData(CThostFtdcDepthMarketDataField* pDepthMarketDat
 	{
 		return;
 	}
+    cout<<"收到深度行情"<<endl;
+	MarketTick tick;
+	TickRejectReason reason = TickRejectReason::None;
+	if (!NormalizeMarketTick(*pDepthMarketData, CurrentReceiveTimeMs(), validation_, tick, reason)) { RecordRejectedTick(reason); return; }
+	dispatchTick(tick);
+}
 
-	cout << pDepthMarketData->InstrumentID
-		<< " " << pDepthMarketData->UpdateTime
-		<< "." << pDepthMarketData->UpdateMillisec
-		<< " Last=" << pDepthMarketData->LastPrice
-		<< " Bid1=" << pDepthMarketData->BidPrice1 << "x" << pDepthMarketData->BidVolume1
-		<< " Ask1=" << pDepthMarketData->AskPrice1 << "x" << pDepthMarketData->AskVolume1
-		<< " Ask2=" << pDepthMarketData->AskPrice1 << "x" << pDepthMarketData->AskVolume2
-		<< " Volume=" << pDepthMarketData->Volume
-		<< " Turnover=" << pDepthMarketData->Turnover
-		<< " OpenInterest=" << pDepthMarketData->OpenInterest
-		<< " TradingDay=" << pDepthMarketData->TradingDay
-		<< "PreDelta=" << pDepthMarketData->PreDelta
-		<< " CurrDelta=" << pDepthMarketData->CurrDelta
-		<< endl;
-	if (g_pDataBuffer == nullptr)
-	{
-		return;
-	}
-
-	g_pDataBuffer->PushNewTick(*pDepthMarketData);
-
-	if (g_pCIndicator == nullptr)
-	{
-		return;
-	}
-
-	const std::string currentInstrument = pDepthMarketData->InstrumentID;
-
-	if (currentInstrument == LEG_A || currentInstrument == LEG_B)
-	{
-		double volA = 0.0;
-		if (g_pCIndicator->GetSingleVol(*g_pDataBuffer, LEG_A, INDICATOR_WINDOW, volA))
-		{
-			cout << "Indicator " << LEG_A
-				<< " SingleVol" << INDICATOR_WINDOW << "=" << volA
-				<< endl;
-		}
-
-		double volB = 0.0;
-		if (g_pCIndicator->GetSingleVol(*g_pDataBuffer, LEG_B, INDICATOR_WINDOW, volB))
-		{
-			cout << "Indicator " << LEG_B
-				<< " SingleVol" << INDICATOR_WINDOW << "=" << volB
-				<< endl;
-		}
-
-		double monSpread = 0.0;
-		double monSpreadVol = 0.0;
-		if (g_pCIndicator->UpdateMonSpread(*g_pDataBuffer, LEG_A, LEG_B, INDICATOR_WINDOW, monSpread, monSpreadVol))
-		{
-			cout << "Indicator " << LEG_A << "-" << LEG_B
-				<< " MonSpread=" << monSpread
-				<< " MonSpreadVol" << INDICATOR_WINDOW << "=" << monSpreadVol
-				<< endl;
-		}
-	}
+bool MdSpi::dispatchTick(const MarketTick& tick)
+{
+	const bool strategyOk = buffer_.EnqueueStrategyTick(tick, pipeline_.strategySpinBudget);
+	if (!strategyOk) RecordStrategyQueueDrop();
+	if (!buffer_.EnqueueDdbTick(tick)) RecordDdbQueueDrop();
+	return strategyOk;
 }
 
 void MdSpi::OnHeartBeatWarning(int nTimeLapse)

@@ -1,47 +1,57 @@
 #ifndef DATA_BUFFER_H
 #define DATA_BUFFER_H
 
-#include "ThostFtdcUserApiStruct.h"
+#include "MarketTick.h"
+#include "RuntimeMetrics.h"
+#include "SpscRingBuffer.h"
 
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cstddef>
+#include <deque>
 #include <map>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <vector>
 
-struct BufferInfo
-{
-	CThostFtdcDepthMarketDataField stLastTick;
-	std::vector<CThostFtdcDepthMarketDataField> vctTickSeries;
+struct BufferInfo {
+  MarketTick stLastTick{};
+  std::deque<MarketTick> vctTickSeries;
 };
 
-class CDataBuffer
-{
+class CDataBuffer {
 public:
-	// 创建行情缓存；maxTickCount 表示每个合约最多保留的最近 tick 数，默认 1000。
-	explicit CDataBuffer(std::size_t maxTickCount = 1000);
-	~CDataBuffer();
-
-	// 写入一条新 tick，并更新该合约的最新 tick。
-	// 如果该合约缓存数量超过 maxTickCount，会删除最老的一条 tick。
-	void PushNewTick(const CThostFtdcDepthMarketDataField& stTick);
-
-	// 获取指定合约的最新 tick。
-	// 返回 true 表示找到该合约缓存；返回 false 表示该合约尚无 tick。
-	bool GetTick(const std::string& strCode, CThostFtdcDepthMarketDataField& stTick) const;
-
-	// 获取指定合约当前缓存的全部 tick 序列。
-	// 序列长度最多为构造函数指定的 maxTickCount。
-	bool GetSeries(const std::string& strCode, std::vector<CThostFtdcDepthMarketDataField>& vctSeries) const;
-
-	// 获取指定合约最近 nTickCount 条 tick。
-	// 如果实际缓存不足 nTickCount 条，则返回现有全部 tick。
-	bool GetRecentTicks(const std::string& strCode, std::size_t nTickCount, std::vector<CThostFtdcDepthMarketDataField>& vctSeries) const;
+  // 创建行情缓存；maxTickCount 表示每个合约最多保留的最近 tick 数，默认 1000。
+  explicit CDataBuffer(std::size_t historyLimit = 10000,
+                       std::size_t strategyQueueCapacity = 65536,
+                       std::size_t ddbQueueCapacity = 65536);
+  bool EnqueueStrategyTick(const MarketTick &, std::chrono::microseconds);
+  bool EnqueueDdbTick(const MarketTick &);
+  bool TryPopStrategyTick(MarketTick &);
+  bool TryPopDdbTick(MarketTick &);
+  void PublishTick(const MarketTick &);
+  bool GetLatestTick(std::string_view, MarketTick &) const;
+  bool GetRecentTicks(std::string_view, std::size_t,
+                      std::vector<MarketTick> &) const;
+  QueueMetrics GetQueueMetrics() const;
+  void NotifyConsumers();
+  void RequestStop();
+  bool StopRequested() const;
+  void WaitForData(std::chrono::milliseconds);
 
 private:
-	std::map<std::string, BufferInfo> m_mapBuffer;
-	mutable std::mutex m_lockBuffer;
-	std::size_t m_maxTickCount;
+  std::map<std::string, BufferInfo> m_mapBuffer;
+  mutable std::mutex m_lockBuffer;
+  std::size_t m_maxTickCount;
+  SpscRingBuffer<MarketTick> strategyQueue_;
+  SpscRingBuffer<MarketTick> ddbQueue_;
+  std::atomic<std::uint64_t> strategyEnqueued_{0}, strategyDropped_{0},
+      ddbEnqueued_{0}, ddbDropped_{0};
+  std::atomic<bool> stopRequested_{false};
+  std::mutex waitMutex_;
+  std::condition_variable waitCondition_;
 };
 
 #endif

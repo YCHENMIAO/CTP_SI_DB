@@ -1,0 +1,49 @@
+// One-time destructive rebuild for the test-only market tick database.
+// Change this value to true only after the CTP application has been stopped.
+confirmRebuild=false;
+
+dbPath="dfs://market_tick";
+tableName=`tick;
+streamName=`tick_stream;
+subName="ctp_tick_to_dfs";
+
+if(dbPath!="dfs://market_tick"){
+    throw "Refusing to rebuild an unexpected database path";
+};
+
+if(!confirmRebuild){
+    print("DRY RUN: would rebuild "+dbPath+". Stop the CTP application and set confirmRebuild=true to continue.");
+}else{
+    workers=getStreamingStat().subWorkers;
+    subExists=false;
+    if(rows(workers)>0){
+        topicSuffix="/"+string(streamName)+"/"+subName;
+        subExists=any(endsWith(string(workers.topic),topicSuffix));
+    };
+    if(subExists){
+        unsubscribeTable(tableName=string(streamName),actionName=subName);
+    };
+
+    if(existsDatabase(dbPath)){
+        dropDatabase(dbPath);
+    };
+
+    cols=`tickId`tradingDay`actionDay`symbol`exchange`eventTime`recvTime`lastPrice`volume`turnover`openInterest`bidPrice1`bidVolume1`askPrice1`askVolume1;
+    types=[LONG,DATE,DATE,SYMBOL,SYMBOL,TIMESTAMP,TIMESTAMP,DOUBLE,LONG,DOUBLE,DOUBLE,DOUBLE,INT,DOUBLE,INT];
+    monthBoundaries=temporalAdd(2019.01.01,0..204,`M);
+    db=database(dbPath,RANGE,monthBoundaries,engine=`TSDB);
+    compression=dict(`eventTime`recvTime`volume,["delta","delta","delta"]);
+    tickTable=db.createPartitionedTable(table(1:0,cols,types),tableName,`tradingDay,compression,`symbol`eventTime,ALL);
+
+    if(!defined(string(streamName),SHARED)){
+        share(streamTable(1000000:0,cols,types),streamName);
+    };
+    subscribeTable(tableName=string(streamName),actionName=subName,offset=-1,
+                   handler=loadTable(dbPath,tableName),msgAsTable=true,
+                   batchSize=500,throttle=0.1);
+
+    print("Rebuilt "+dbPath);
+    print(schema(database(dbPath)));
+    print(schema(loadTable(dbPath,tableName)));
+    print(getStreamingStat().subWorkers);
+};

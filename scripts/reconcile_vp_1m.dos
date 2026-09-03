@@ -1,0 +1,105 @@
+// Authoritative 1-minute snapshot Volume Profile rebuild.
+// Populate priceTickBySymbol from CTP instrument metadata before scheduling.
+// Example: priceTickBySymbol=dict(`si2609`IF2609,[5.0,0.2]);
+priceTickBySymbol = dict(SYMBOL, DOUBLE);
+startTime = temporalAdd(now(), -1, `H);
+endTime = temporalAdd(now(), -2, `s);
+
+dbPath = "dfs://market_tick";
+ticks = loadTable(dbPath, `tick);
+vp = loadTable(dbPath, `vp_1m);
+manifest = loadTable(dbPath, `vp_1m_manifest);
+
+def rebuildSymbolVP(sym, priceTick, startTime, endTime, ticks, vp, manifest) {
+    // One predecessor supplies the cumulative-volume baseline.
+    predecessor = select top 1 * from ticks
+                  where symbol=sym, eventTime < startTime
+                  order by eventTime desc, recvTime desc, tickId desc;
+    source = select * from ticks
+             where symbol=sym, eventTime >= startTime, eventTime < endTime
+             order by eventTime, recvTime, tickId;
+    if(rows(source) == 0) return;
+    source = unionAll(predecessor, source);
+    // Identical tickId is counted once, then the complete order key is restored.
+    source = select top 1 * from source context by tickId;
+    source = select * from source order by eventTime, recvTime, tickId;
+
+    previousVolume = move(source.volume, 1);
+    previousDay = move(source.tradingDay, 1);
+    deltaVolume = source.volume - previousVolume;
+    reset = isNull(previousVolume) || source.tradingDay != previousDay || deltaVolume < 0;
+    deltaVolume[reset] = source.volume[reset];
+    deltaVolume = iif(deltaVolume < 0, 0, deltaVolume);
+    validBook = source.bidPrice1 > 0 && source.askPrice1 >= source.bidPrice1;
+    binSize = priceTick / 2.0;
+    levelIndex = long(round(((source.bidPrice1 + source.askPrice1) / 2.0) / binSize, 0));
+    barStart = temporalFloor(source.eventTime, `minute);
+    enriched = table(source.tradingDay as tradingDay, source.symbol as symbol,
+                     barStart as barStart, source.eventTime as eventTime,
+                     source.recvTime as recvTime, source.tickId as tickId,
+                     deltaVolume as deltaVolume, validBook as validBook,
+                     levelIndex as levelIndex);
+    enriched = select * from enriched where barStart >= temporalFloor(startTime, `minute);
+
+    bars = exec distinct barStart from enriched;
+    for(bs in bars) {
+        rowsForBar = select * from enriched where barStart=bs
+                     order by eventTime, recvTime, tickId;
+        total = sum(rowsForBar.deltaVolume);
+        unclassified = sum(iif(rowsForBar.validBook, 0, rowsForBar.deltaVolume));
+        detail = select sum(deltaVolume) as volume, count(*) as tickCount
+                 from rowsForBar where validBook,deltaVolume>0 group by levelIndex;
+        detail[`priceLevel] = detail.levelIndex * binSize;
+
+        old = select top 1 revision,totalVolume,unclassifiedVolume,levelCount
+              from manifest
+              where symbol=sym, barStart=bs
+              order by revision desc;
+        unchanged = false;
+        if(rows(old)>0 && !isNull(old.revision[0]) &&
+           old.totalVolume[0]==total && old.unclassifiedVolume[0]==unclassified &&
+           old.levelCount[0]==rows(detail)) {
+            current = select levelIndex,volume,tickCount from vp
+                      where symbol=sym,barStart=bs,revision=old.revision[0]
+                      order by levelIndex;
+            unchanged = rows(current)==rows(detail) &&
+                        all(current.levelIndex==detail.levelIndex) &&
+                        all(current.volume==detail.volume) &&
+                        all(current.tickCount==detail.tickCount);
+        }
+        if(unchanged) continue;
+        revision = iif(rows(old)==0 || isNull(old.revision[0]), 1l, old.revision[0] + 1l);
+        // Full detail is written first. Manifest is the commit record readers use.
+        if(rows(detail)>0) {
+            detailRows = table(take(rowsForBar.tradingDay[0], rows(detail)) as tradingDay,
+                               take(sym, rows(detail)) as symbol,
+                               take(bs, rows(detail)) as barStart,
+                               take(revision, rows(detail)) as revision,
+                               detail.levelIndex as levelIndex,
+                               detail.priceLevel as priceLevel,
+                               detail.volume as volume,
+                               int(detail.tickCount) as tickCount);
+            vp.append!(detailRows);
+        }
+        manifestRow = table(rowsForBar.tradingDay[0] as tradingDay, sym as symbol,
+                            bs as barStart, revision as revision,
+                            priceTick as priceTick, binSize as binSize,
+                            total as totalVolume, unclassified as unclassifiedVolume,
+                            int(rows(detail)) as levelCount,
+                            rowsForBar.eventTime[0] as firstEventTime,
+                            rowsForBar.recvTime[0] as firstRecvTime,
+                            rowsForBar.tickId[0] as firstTickId,
+                            rowsForBar.eventTime[-1] as lastEventTime,
+                            rowsForBar.recvTime[-1] as lastRecvTime,
+                            rowsForBar.tickId[-1] as lastTickId,
+                            now() as generatedAt);
+        manifest.append!(manifestRow);
+    }
+}
+
+for(sym in priceTickBySymbol.keys())
+    rebuildSymbolVP(sym, priceTickBySymbol[sym], startTime, endTime,
+                    ticks, vp, manifest);
+
+select count(*) as manifests from manifest
+where generatedAt >= startTime;

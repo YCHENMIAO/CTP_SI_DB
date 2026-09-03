@@ -13,6 +13,15 @@
 #include "tdspi.h"
 #include "DataBuffer.h"
 #include "indicator.h"
+#include "StrategyWorker.h"
+#include "DDBConfig.h"
+#include "DDBInitializer.h"
+#include "DDBWriter.h"
+#include "MarketDataViewService.h"
+#include "MinuteBarService.h"
+#include "InstrumentMetadata.h"
+#include "VolumeProfileService.h"
+#include "FootprintService.h"
 #include "gui/GUI_APP.h"
 #include <algorithm>
 #include <deque>
@@ -37,8 +46,6 @@ void ReadContracts(map<std::string, std::string>& contractmap);
 
 CThostFtdcTraderApi* pTDUserApi;
 CThostFtdcMdApi* pMDUserApi;
-CDataBuffer* g_pDataBuffer;
-CIndicator* g_pCIndicator;
 //CThostFtdcTraderApi* pTDUserApi = nullptr;
 
 
@@ -78,6 +85,46 @@ int main()
 	std::snprintf(AUTHCODE, sizeof(AUTHCODE), "%s", accountConfig_map["authcode"].c_str());
 	std::snprintf(APPID, sizeof(APPID), "%s", accountConfig_map["appid"].c_str());
 
+	DDBConfig ddbConfig;
+	std::string ddbConfigError;
+	if (!LoadDDBConfig(accountConfig_map, ddbConfig, ddbConfigError))
+	{
+		cerr << "DolphinDB配置无效，旁路将降级: " << ddbConfigError << endl;
+		ddbConfig = DDBConfig{};
+	}
+	DDBInitializer ddbInitializer(ddbConfig);
+	const DDBInitResult ddbInit = ddbInitializer.initialize();
+	if (!ddbInit.available)
+		cerr << "DolphinDB旁路暂不可用，CTP继续启动: " << ddbInit.error << endl;
+
+	std::size_t volatilityWindow = 10000;
+	std::size_t strategyQueueCapacity = 65536;
+	std::chrono::microseconds strategySpinBudget{50};
+	try {
+		if (accountConfig_map.count("volatilityWindow")) volatilityWindow = std::max<std::size_t>(2, std::stoull(accountConfig_map["volatilityWindow"]));
+		if (accountConfig_map.count("strategyQueueCapacity")) strategyQueueCapacity = std::max<std::size_t>(2, std::stoull(accountConfig_map["strategyQueueCapacity"]));
+		if (accountConfig_map.count("strategySpinMicros")) strategySpinBudget = std::chrono::microseconds(std::stoll(accountConfig_map["strategySpinMicros"]));
+	} catch (const std::exception&) { cerr << "本地管线数值配置无效，使用安全默认值" << endl; volatilityWindow=10000;strategyQueueCapacity=65536;strategySpinBudget=std::chrono::microseconds(50); }
+	CDataBuffer dataBuffer(std::max<std::size_t>(volatilityWindow + 1, 10000), strategyQueueCapacity, ddbConfig.queueCapacity);
+	IndicatorEngine indicator(IndicatorConfig{volatilityWindow});
+	StrategyWorker strategyWorker(dataBuffer, indicator);
+	DDBWriter ddbWriter(ddbConfig, dataBuffer);
+	MarketDataViewService marketDataView(ddbConfig, dataBuffer);
+	MinuteBarService minuteBars(ddbConfig, marketDataView);
+	InstrumentMetadataStore instrumentMetadata;
+	VolumeProfileService volumeProfiles(ddbConfig, marketDataView,
+	                                    instrumentMetadata);
+	FootprintService footprints(ddbConfig, marketDataView, instrumentMetadata);
+	strategyWorker.start();
+	marketDataView.start();
+	minuteBars.start();
+	volumeProfiles.start();
+	footprints.start();
+	if (ddbInit.writerEnabled)
+		ddbWriter.start();
+	else
+		cerr << "DolphinDB结构不兼容，已禁用Writer以避免错误写入" << endl;
+
 	//-----------------2、创建行情Api和回调类实例------------------------
 	//-----------------参考ctp函数手册中的行情/交易接口API---------------
 	std::string marketFlowPath = ProjectPath("flow/marketflow/");
@@ -90,7 +137,7 @@ int main()
 	}
 	const char* ver_Md = CThostFtdcMdApi::GetApiVersion();
 	printf("行情API版本：%s\n", ver_Md);
-	MdSpi* pMDUserSpi = new MdSpi(pMDUserApi);
+	MdSpi* pMDUserSpi = new MdSpi(pMDUserApi, dataBuffer, TickValidationConfig{}, PipelineConfig{strategySpinBudget});
 	pMDUserApi->RegisterSpi(pMDUserSpi);
 
 	//-----------------3、创建交易Api和回调类实例------------------------
@@ -104,16 +151,13 @@ int main()
 		delete pMDUserSpi;
 		return 1;
 	}
-	TdSpi* pTDUserSpi = new TdSpi();
+	TdSpi* pTDUserSpi = new TdSpi(instrumentMetadata);
 	pTDUserApi->RegisterSpi(pTDUserSpi);//api注册回调类
 
 	pTDUserApi->SubscribePublicTopic(THOST_TERT_RESTART);//订阅公有流
 	pTDUserApi->SubscribePrivateTopic(THOST_TERT_QUICK);//订阅私有流
 
-	//恢复策略类指针初始化，并设置策略的初始状态
-    g_pDataBuffer = new CDataBuffer();
-    g_pCIndicator = new CIndicator();
-	GuiApp gui(*g_pDataBuffer, *g_pCIndicator);
+	GuiApp gui(dataBuffer, indicator, marketDataView, minuteBars, volumeProfiles, footprints);
 	if (!gui.Initialize())
 	{
 		cerr << "GUI初始化失败，CTP未启动" << endl;
@@ -125,10 +169,8 @@ int main()
 		pTDUserApi = nullptr;
 		delete pMDUserSpi;
 		delete pTDUserSpi;
-		delete g_pDataBuffer;
-		delete g_pCIndicator;
-		g_pDataBuffer = nullptr;
-		g_pCIndicator = nullptr;
+		strategyWorker.stop();
+		ddbWriter.stop();
 		return 1;
 	}
 
@@ -140,6 +182,11 @@ int main()
 
 	// CTP 使用内部线程处理回调，主线程运行 GLFW/ImGui 事件循环。
 	gui.Run();
+	// GUI 不再提交历史请求后，先停止独立的 DolphinDB 历史读取线程。
+	volumeProfiles.stop();
+	footprints.stop();
+	minuteBars.stop();
+	marketDataView.stop();
 
 	// 主窗口关闭后先停止行情回调，避免行情回调继续启动或访问交易 API。
 	if (pMDUserApi != nullptr)
@@ -154,13 +201,12 @@ int main()
 		pTDUserApi->Release();
 		pTDUserApi = nullptr;
 	}
+	strategyWorker.stop();
+	ddbWriter.stop();
+	dataBuffer.RequestStop();
 
 	delete pMDUserSpi;
 	delete pTDUserSpi;
-	delete g_pDataBuffer;
-	delete g_pCIndicator;
-	g_pDataBuffer = nullptr;
-	g_pCIndicator = nullptr;
 	gui.Shutdown();
 	return 0;
 }

@@ -1,7 +1,8 @@
 #include "gui/panels/SpreadPanel.h"
 
-#include "DataBuffer.h"
+#include "MarketDataViewService.h"
 #include "indicator.h"
+#include "gui/GuiConfig.h"
 #include "imgui.h"
 #include "implot.h"
 
@@ -13,12 +14,11 @@
 
 namespace
 {
-constexpr std::size_t kMaxVisibleTicks = 1000;
 constexpr double kPairToleranceSeconds = 1.0;
 
-bool GetTickTimestamp(const CThostFtdcDepthMarketDataField& tick, double& timestamp)
+bool GetTickTimestamp(const MarketTick& tick, double& timestamp)
 {
-    const char* date = tick.ActionDay[0] != '\0' ? tick.ActionDay : tick.TradingDay;
+    const char* date = tick.actionDay[0] != '\0' ? tick.actionDay : tick.tradingDay;
     int year = 0;
     int month = 0;
     int day = 0;
@@ -26,7 +26,7 @@ bool GetTickTimestamp(const CThostFtdcDepthMarketDataField& tick, double& timest
     int minute = 0;
     int second = 0;
     if (std::sscanf(date, "%4d%2d%2d", &year, &month, &day) != 3 ||
-        std::sscanf(tick.UpdateTime, "%2d:%2d:%2d", &hour, &minute, &second) != 3)
+        tick.eventTimeMs <= 0)
         return false;
 
     std::tm localTime{};
@@ -41,12 +41,11 @@ bool GetTickTimestamp(const CThostFtdcDepthMarketDataField& tick, double& timest
     if (seconds < 0)
         return false;
 
-    timestamp = static_cast<double>(seconds) +
-                static_cast<double>(std::clamp(tick.UpdateMillisec, 0, 999)) / 1000.0;
+    timestamp = static_cast<double>(tick.eventTimeMs) / 1000.0;
     return timestamp >= 0.0;
 }
 
-bool HasValidBook(const CThostFtdcDepthMarketDataField& tick)
+bool HasValidBook(const MarketTick& tick)
 {
     double midPrice = 0.0;
     return CIndicator::GetMidprice(tick, midPrice) && std::isfinite(midPrice);
@@ -67,11 +66,13 @@ bool RenderSelectedButton(const char* label, bool selected)
 }
 }
 
-SpreadPanel::SpreadPanel(std::uint64_t id, CDataBuffer& dataBuffer,
+SpreadPanel::SpreadPanel(std::uint64_t id, MarketDataViewService& marketData,
+                         IndicatorEngine& indicator,
                          const std::vector<std::string>& contracts,
                          std::size_t statsWindow)
     : BasePanel(id, "价差面板 " + std::to_string(id), "spread", 900.0F, 650.0F),
-      m_dataBuffer(dataBuffer),
+      m_marketData(marketData),
+      m_indicator(indicator),
       m_contracts(contracts),
       m_statsWindow(std::max<std::size_t>(statsWindow, 2))
 {
@@ -81,10 +82,32 @@ void SpreadPanel::RenderContent()
 {
     RenderContractSelector();
     RenderPriceModeButtons();
+    ImGui::SameLine();
+    const std::string limitId = "条数##spread_limit_" + std::to_string(Id());
+    const std::string preview = std::to_string(m_tickLimit);
+    ImGui::SetNextItemWidth(100.0F);
+    if (ImGui::BeginCombo(limitId.c_str(), preview.c_str()))
+    {
+        for (std::size_t limit : GuiConfig::kTickLimits)
+        {
+            const bool selected = limit == m_tickLimit;
+            if (ImGui::Selectable(std::to_string(limit).c_str(), selected))
+            {
+                m_tickLimit = limit;
+                m_legRequestLimit = std::min(GuiConfig::kMaxSpreadLegTicks,
+                                             m_tickLimit * 2);
+                ResetAxes();
+            }
+            if (selected) ImGui::SetItemDefaultFocus();
+        }
+        ImGui::EndCombo();
+    }
 
     std::vector<double> timestamps;
     std::vector<double> spreads;
     BuildSpreadSeries(timestamps, spreads);
+    if (!m_dataStatus.empty())
+        ImGui::TextDisabled("%s", m_dataStatus.c_str());
 
     double mean = 0.0;
     double volatility = 0.0;
@@ -165,6 +188,8 @@ void SpreadPanel::RenderContractSelector()
     {
         m_confirmedLegA = m_candidateLegA;
         m_confirmedLegB = m_candidateLegB;
+        m_legRequestLimit = std::min(GuiConfig::kMaxSpreadLegTicks,
+                                     m_tickLimit * 2);
         ResetAxes();
     }
     ImGui::EndDisabled();
@@ -254,21 +279,27 @@ void SpreadPanel::RenderStatisticLines(bool meanValid, double mean,
 }
 
 void SpreadPanel::BuildSpreadSeries(std::vector<double>& timestamps,
-                                    std::vector<double>& spreads) const
+                                    std::vector<double>& spreads)
 {
     if (m_confirmedLegA.empty() || m_confirmedLegB.empty())
         return;
 
-    std::vector<CThostFtdcDepthMarketDataField> rawA;
-    std::vector<CThostFtdcDepthMarketDataField> rawB;
-    if (!m_dataBuffer.GetRecentTicks(m_confirmedLegA, kMaxVisibleTicks, rawA) ||
-        !m_dataBuffer.GetRecentTicks(m_confirmedLegB, kMaxVisibleTicks, rawB))
-        return;
+    m_marketData.requestTicks(m_confirmedLegA, m_legRequestLimit);
+    m_marketData.requestTicks(m_confirmedLegB, m_legRequestLimit);
+    const MarketDataSnapshot snapshotA =
+        m_marketData.getSnapshot(m_confirmedLegA, m_legRequestLimit);
+    const MarketDataSnapshot snapshotB =
+        m_marketData.getSnapshot(m_confirmedLegB, m_legRequestLimit);
+    const std::vector<MarketTick>& rawA = snapshotA.ticks;
+    const std::vector<MarketTick>& rawB = snapshotB.ticks;
+    m_dataStatus = std::string(ViewDataStatusLabel(snapshotA.status)) + "/" +
+                   ViewDataStatusLabel(snapshotB.status) + " · 两腿 " +
+                   std::to_string(rawA.size()) + "/" + std::to_string(rawB.size());
 
-    const auto prepare = [](const std::vector<CThostFtdcDepthMarketDataField>& raw) {
+    const auto prepare = [](const std::vector<MarketTick>& raw) {
         std::vector<TimedTick> result;
         result.reserve(raw.size());
-        for (const CThostFtdcDepthMarketDataField& tick : raw)
+        for (const MarketTick& tick : raw)
         {
             double timestamp = 0.0;
             if (GetTickTimestamp(tick, timestamp) && HasValidBook(tick))
@@ -314,10 +345,28 @@ void SpreadPanel::BuildSpreadSeries(std::vector<double>& timestamps,
         else
             ++indexB;
     }
+    if (spreads.size() > m_tickLimit)
+    {
+        const std::size_t remove = spreads.size() - m_tickLimit;
+        spreads.erase(spreads.begin(), spreads.begin() + static_cast<std::ptrdiff_t>(remove));
+        timestamps.erase(timestamps.begin(),
+                         timestamps.begin() + static_cast<std::ptrdiff_t>(remove));
+    }
+    if (spreads.size() < m_tickLimit &&
+        m_legRequestLimit < GuiConfig::kMaxSpreadLegTicks &&
+        snapshotA.status != ViewDataStatus::Loading &&
+        snapshotB.status != ViewDataStatus::Loading)
+    {
+        m_legRequestLimit = std::min(GuiConfig::kMaxSpreadLegTicks,
+                                     m_legRequestLimit * 2);
+    }
+    if (spreads.size() < m_tickLimit &&
+        m_legRequestLimit == GuiConfig::kMaxSpreadLegTicks)
+        m_dataStatus += " · 有效配对不足 " + std::to_string(m_tickLimit);
 }
 
-bool SpreadPanel::CalculateSpread(const CThostFtdcDepthMarketDataField& tickA,
-                                  const CThostFtdcDepthMarketDataField& tickB,
+bool SpreadPanel::CalculateSpread(const MarketTick& tickA,
+                                  const MarketTick& tickB,
                                   double& spread) const
 {
     switch (m_priceMode)

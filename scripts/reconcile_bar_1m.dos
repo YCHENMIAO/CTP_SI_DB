@@ -1,0 +1,40 @@
+// Recompute authoritative closed 1-minute bars from raw ticks. This script is
+// intentionally non-destructive: it appends replacement rows to a TSDB table
+// configured with sortColumns=symbol,barStart and keepDuplicates=LAST.
+// Set these two values before running manually or from a scheduled job.
+startTime = temporalAdd(now(), -1, `H);
+endTime = temporalAdd(now(), -2, `s);
+
+dbPath = "dfs://market_tick";
+ticks = loadTable(dbPath, `tick);
+bars = loadTable(dbPath, `bar_1m);
+
+// Ordering happens before first/last aggregation. The complete key is kept as
+// separate columns, avoiding lossy composite-number encodings.
+ordered = select * from ticks
+          where eventTime >= startTime, eventTime < endTime
+          order by symbol, eventTime, recvTime, tickId;
+
+calculated = select first(tradingDay) as tradingDay,
+                    symbol,
+                    first(exchange) as exchange,
+                    temporalFloor(eventTime, `minute) as barStart,
+                    first(lastPrice) as open,
+                    max(lastPrice) as high,
+                    min(lastPrice) as low,
+                    last(lastPrice) as close,
+                    last(volume) as cumVolume,
+                    last(turnover) as cumTurnover,
+                    last(openInterest) as openInterest,
+                    count(*) as tickCount,
+                    first(eventTime) as firstEventTime,
+                    first(recvTime) as firstRecvTime,
+                    first(tickId) as firstTickId,
+                    last(eventTime) as lastEventTime,
+                    last(recvTime) as lastRecvTime,
+                    last(tickId) as lastTickId
+             from ordered
+             group by symbol, temporalFloor(eventTime, `minute);
+
+bars.append!(calculated);
+select count(*) as reconciledRows from calculated;

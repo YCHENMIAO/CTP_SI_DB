@@ -1,0 +1,17 @@
+// Reconcile closed footprint rows from raw ticks. Configure contract metadata.
+// The production scheduler invokes the C++ FootprintCore-compatible worker for
+// each returned symbol/barStart pair, then appends the validated row with
+// keepDuplicates=LAST. This script deliberately never changes raw ticks or VP.
+priceTickBySymbol=dict(SYMBOL,DOUBLE);
+volumeMultipleBySymbol=dict(SYMBOL,INT);
+startTime=temporalAdd(now(),-1,`D);
+endTime=temporalAdd(now(),-2,`s);
+dbPath="dfs://market_tick";
+ticks=loadTable(dbPath,`tick);
+work=select min(eventTime) as firstEventTime,max(eventTime) as lastEventTime,
+     count(*) as snapshotCount from ticks
+     where eventTime>=startTime,eventTime<endTime,
+           symbol in priceTickBySymbol.keys(),symbol in volumeMultipleBySymbol.keys()
+     group by symbol,temporalFloor(eventTime,`minute) as barStart;
+// Return deterministic work units to the reconciliation worker.
+select * from work order by symbol,barStart;

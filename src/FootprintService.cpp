@@ -1,0 +1,38 @@
+#include "FootprintService.h"
+#include "InstrumentMetadata.h"
+#include <algorithm>
+#include <cctype>
+#include <chrono>
+#include <sstream>
+#ifdef CTP_HAS_DDB_API
+#include <DolphinDB.h>
+#endif
+struct FootprintService::Client{
+#ifdef CTP_HAS_DDB_API
+ dolphindb::DBConnection connection;
+#endif
+};
+namespace { std::string LongArray(const std::vector<std::int64_t>&v){if(v.empty())return "long([])";std::ostringstream s;s<<"[";for(size_t i=0;i<v.size();++i){if(i)s<<",";s<<v[i]<<"l";}s<<"]";return s.str();} }
+FootprintService::FootprintService(const DDBConfig&c,MarketDataViewService&m,const InstrumentMetadataStore&i):config_(c),market_(m),metadata_(i),client_(std::make_unique<Client>()){}
+FootprintService::~FootprintService(){stop();}
+bool FootprintService::start(){if(running_.exchange(true))return false;thread_=std::thread(&FootprintService::run,this);return true;}
+void FootprintService::stop(){if(!running_.exchange(false))return;cv_.notify_all();if(thread_.joinable())thread_.join();}
+bool FootprintService::validSymbol(const std::string&s){return !s.empty()&&std::all_of(s.begin(),s.end(),[](unsigned char c){return std::isalnum(c)||c=='_'||c=='.'||c=='-';});}
+void FootprintService::requestBars(const std::string&s,std::int64_t a,std::int64_t b){if(!validSymbol(s)||a>=b)return;market_.requestTicks(s,50000);std::lock_guard l(mutex_);watched_.insert(s);const auto now=std::chrono::steady_clock::now();if(now<nextQuery_[s])return;nextQuery_[s]=now+std::chrono::seconds(1);requests_.push_back({s,a,b});cv_.notify_one();}
+FootprintSnapshot FootprintService::getSnapshot(const std::string&s,std::int64_t a,std::int64_t b)const{FootprintSnapshot out;std::lock_guard l(mutex_);auto e=errors_.find(s);if(e!=errors_.end())out.error=e->second;auto it=cache_.find(s);if(it!=cache_.end())for(const auto&[t,bar]:it->second)if(t>=a&&t<b)out.bars.push_back(bar);out.status=out.error.empty()?(out.bars.empty()?ViewDataStatus::Loading:ViewDataStatus::Ready):(out.bars.empty()?ViewDataStatus::Error:ViewDataStatus::Partial);return out;}
+void FootprintService::refreshLive(const std::string&s){InstrumentMetadataStore::Metadata md;if(!metadata_.get(s,md))return;auto snap=market_.getSnapshot(s,50000);if(snap.ticks.empty())return;const auto now=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();const auto current=MinuteStart(snap.ticks.back().eventTimeMs);for(auto start:{current-60000,current}){auto built=BuildFootprint(snap.ticks,start,md.priceTick,md.volumeMultiple);if(built.bar.symbol.empty())continue;built.bar.state=start==current?MinuteBarState::Provisional:MinuteBarState::Confirmed;std::string err;if(!ValidateFootprintBar(built.bar,&err))continue;bool changed=false;{std::lock_guard l(mutex_);auto&slot=cache_[s][start];changed=slot.sourceLastKey!=built.bar.sourceLastKey||slot.totalVolume!=built.bar.totalVolume;slot=built.bar;if(start<current&&now>=start+62000&&changed)pendingWrites_[{s,start}]=built.bar;}}}
+void FootprintService::run(){auto nextWrite=std::chrono::steady_clock::now();while(running_){Request req;std::vector<std::string> watched;std::vector<std::pair<std::pair<std::string,std::int64_t>,FootprintBar>> pending;{std::unique_lock l(mutex_);cv_.wait_for(l,std::chrono::milliseconds(100),[&]{return !running_||!requests_.empty();});if(!running_)break;if(!requests_.empty()){req=requests_.front();requests_.erase(requests_.begin());}watched.assign(watched_.begin(),watched_.end());if(std::chrono::steady_clock::now()>=nextWrite)for(const auto&v:pendingWrites_)pending.push_back(v);}if(!req.symbol.empty()){std::vector<FootprintBar> bars;std::string err;if(query(req,bars,err)){std::lock_guard l(mutex_);for(auto&b:bars)cache_[req.symbol][b.barStartMs]=std::move(b);errors_.erase(req.symbol);}else{std::lock_guard l(mutex_);errors_[req.symbol]=err;}}for(const auto&s:watched)refreshLive(s);if(!pending.empty())nextWrite=std::chrono::steady_clock::now()+config_.reconnectBackoff;for(const auto&entry:pending){std::string err;if(write(entry.second,err)){std::lock_guard l(mutex_);pendingWrites_.erase(entry.first);}else{std::lock_guard l(mutex_);errors_[entry.first.first]=err;}}}}
+bool FootprintService::query(const Request&r,std::vector<FootprintBar>&out,std::string&err){
+#ifdef CTP_HAS_DDB_API
+ try{if(!connected_)connected_=client_->connection.connect(config_.host,config_.port,config_.user,config_.password);if(!connected_){err="DolphinDB connection failed";return false;}std::ostringstream q;q<<"select * from loadTable(\""<<config_.schema.database<<"\",`"<<config_.schema.footprintTable<<") where symbol=`"<<r.symbol<<" and barStart>=timestamp("<<r.start<<") and barStart<timestamp("<<r.end<<") order by barStart";auto t=client_->connection.run(q.str());if(t->getForm()!=dolphindb::DF_TABLE||t->columns()!=18){err="Unexpected footprint schema";return false;}for(int row=0;row<t->rows();++row){FootprintBar b;b.tradingDay=t->getColumn(0)->getString(row);b.symbol=t->getColumn(1)->getString(row);b.barStartMs=t->getColumn(2)->getLong(row);b.priceTick=t->getColumn(3)->getDouble(row);b.volumeMultiple=t->getColumn(4)->getInt(row);b.baseLevel=t->getColumn(5)->getLong(row);auto buys=t->getColumn(6)->get(row),sells=t->getColumn(7)->get(row);for(int i=0;i<buys->size();++i)b.buyVolumes.push_back(buys->getLong(i));for(int i=0;i<sells->size();++i)b.sellVolumes.push_back(sells->getLong(i));b.delta=t->getColumn(8)->getLong(row);b.totalVolume=t->getColumn(9)->getLong(row);b.unclassifiedVolume=t->getColumn(10)->getLong(row);b.queueSlackVolume=t->getColumn(11)->getLong(row);b.maximumExpansionTicks=t->getColumn(12)->getInt(row);b.algorithmVersion=t->getColumn(13)->getInt(row);b.sourceLastKey={t->getColumn(14)->getLong(row),t->getColumn(15)->getLong(row),static_cast<TickId>(t->getColumn(16)->getLong(row))};b.state=MinuteBarState::Confirmed;std::string why;if(ValidateFootprintBar(b,&why))out.push_back(std::move(b));}return true;}catch(const std::exception&e){connected_=false;err=e.what();return false;}
+#else
+ (void)r;(void)out;err="DolphinDB C++ SDK was not found at build time";return false;
+#endif
+}
+bool FootprintService::write(const FootprintBar&b,std::string&err){
+#ifdef CTP_HAS_DDB_API
+ try{if(!connected_)connected_=client_->connection.connect(config_.host,config_.port,config_.user,config_.password);if(!connected_){err="DolphinDB connection failed";return false;}std::string day=b.tradingDay;if(day.size()!=8){err="invalid trading day";return false;}std::ostringstream s;s<<"buy=arrayVector(["<<b.buyVolumes.size()<<"],"<<LongArray(b.buyVolumes)<<");sell=arrayVector(["<<b.sellVolumes.size()<<"],"<<LongArray(b.sellVolumes)<<");row=table(date("<<day.substr(0,4)<<"."<<day.substr(4,2)<<"."<<day.substr(6,2)<<") as tradingDay,`"<<b.symbol<<" as symbol,timestamp("<<b.barStartMs<<") as barStart,"<<b.priceTick<<" as priceTick,"<<b.volumeMultiple<<" as volumeMultiple,"<<b.baseLevel<<"l as baseLevel,buy as buyVolumes,sell as sellVolumes,"<<b.delta<<"l as delta,"<<b.totalVolume<<"l as totalVolume,"<<b.unclassifiedVolume<<"l as unclassifiedVolume,"<<b.queueSlackVolume<<"l as queueSlackVolume,"<<b.maximumExpansionTicks<<" as expansionTicks,"<<b.algorithmVersion<<" as algorithmVersion,timestamp("<<b.sourceLastKey.eventTimeMs<<") as lastEventTime,timestamp("<<b.sourceLastKey.recvTimeMs<<") as lastRecvTime,"<<b.sourceLastKey.tickId<<"l as lastTickId,now() as generatedAt);loadTable(\""<<config_.schema.database<<"\",`"<<config_.schema.footprintTable<<").append!(row)";client_->connection.run(s.str());return true;}catch(const std::exception&e){connected_=false;err=e.what();return false;}
+#else
+ (void)b;err="DolphinDB C++ SDK was not found at build time";return false;
+#endif
+}

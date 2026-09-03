@@ -4,9 +4,11 @@
 #include <string>
 #include <vector>
 
+class InstrumentMetadataStore;
+
 class TdSpi : public CThostFtdcTraderSpi {
 public:
-	TdSpi() = default;
+	explicit TdSpi(InstrumentMetadataStore& metadata) : metadata_(metadata) {}
 
 	///当客户端与交易后台建立起通信连接时（还未登录前），该方法被调用。
 	virtual void OnFrontConnected();
@@ -51,6 +53,7 @@ public:
 	virtual void OnRtnTrade(CThostFtdcTradeField* pTrade);
 
 private:
+	InstrumentMetadataStore& metadata_;
 	void ReqAuthenticate();
 	///用户登录请求
 	void ReqUserLogin();
