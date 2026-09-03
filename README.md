@@ -19,6 +19,8 @@
 - 后台查询、计算和写入，不在 GUI 线程执行数据库访问。
 - DolphinDB 不可用时保留实时显示并降级运行。
 - 单元测试及可选的 DolphinDB 集成测试。
+ <img width="2023" height="1280" alt="7942d651e98e6995cd8ae82b91e08814" src="https://github.com/user-attachments/assets/e454abf2-8188-44d0-8ff2-75bebf33ab21" />
+<img width="2094" height="1422" alt="625b6bc9bcc0109b472b6d45b89c106e" src="https://github.com/user-attachments/assets/ba0d1400-e9da-4fc6-a897-73fd63339495" />
 
 ## 界面
 
