@@ -225,7 +225,7 @@ MarketFront,tcp://host:port
 TradeFront,tcp://host:port
 ```
 
-`config/account.local.txt` 已加入 `.gitignore`。不要提交真实账号、密码、认证码或生产前置地址。
+`config/account.local.txt` 已加入 `.gitignore`。
 
 ### 订阅合约
 
