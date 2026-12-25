@@ -1,159 +1,98 @@
 # CTP 订单流行情中心 V2
 
-用 CTP 深度行情在浏览器中查看 **1 分钟足迹、五档盘口、成交量分布与 Delta**。行情采集、看板服务和只读交易查询分别运行。只看行情时无需登录交易柜台。
+**足迹实验室 · 期货实时看盘与历史复盘**
 
-## 系统架构
+在浏览器里，把一分钟的成交量展开到每个价格。用五档盘口查看当前挂单，用足迹图观察这一分钟里买卖双方在哪些价位成交，再框选一段行情，比较成交最集中的位置和买卖量差异。
 
-### 1. 从 CTP 快照到 DolphinDB 分钟表
+[看懂足迹图](#看懂足迹图) · [复盘一段行情](#复盘一段行情) · [首次使用](#首次使用) · [常见问题](#常见问题) · [架构与部署](CTP_Futurehub/README.md#系统架构)
 
-```mermaid
-flowchart TB
-    MD["CTP 行情前置"] --> API
-    subgraph COL["① C++ 采集器 · futures_collector"]
-        API["MdApi 登录与合约订阅"] --> N["快照标准化 · 48 个字段与五档盘口"]
-        N --> RQ["原始快照队列"]
-        RQ --> WR["快照批量写入"]
-        WR <--> WAL["本地 WAL · 重放未投递记录"]
-        N --> FQ["订单流计算队列"]
-        FQ --> ENG["累计量差分 · 方向与分价估算"]
-        ENG --> FW["订单流 Tick 合批写入"]
-    end
-    subgraph DB["② DolphinDB · dfs://market_tick 与共享流表"]
-        RS["ctp_snapshot_stream"] -->|持久化订阅| RAW[("ctp_snapshot")]
-        FS["orderflow_tick_stream"] -->|持久化订阅| TICK[("orderflow_tick")]
-        FS -->|分钟订阅| P["待处理分钟键 · pending_v1"]
-        P --> JOB["后台聚合 · 等待闭柱及持久化追平"]
-        TICK --> JOB
-        JOB --> B[("bar_1m")]
-        JOB --> F[("footprint_1m")]
-        JOB --> V[("vp_1m 与 vp_1m_manifest")]
-    end
-    WR --> RS
-    FW --> FS
-    RAW -.->|离线重算| RE["C++ rebuild_orderflow"]
-    RE -.-> TICK
-    RE -.-> P
-    classDef raw fill:#dbeafe,stroke:#2563eb,color:#172554
-    classDef flow fill:#d1fae5,stroke:#059669,color:#064e3b
-    class RQ,WR,WAL,RS,RAW raw
-    class FQ,ENG,FW,FS,TICK,P,JOB,B,F,V flow
-```
+[![足迹实验室实机截图：TL2703 一分钟足迹、固定区间成交量分布、成交气泡和锚定 VWAP](CTP_Futurehub/docs/assets/footprint-v2.png)](CTP_Futurehub/docs/assets/footprint-v2.png)
 
-- **原始行情优先。** 快照存储和订单流计算分别排队。品种参数缺失或派生写入失败时，原始快照可以继续保存，之后按日期重算。
-- **只有两张实时流表。** `orderflow_tick_stream_pending_v1` 是记录待处理分钟的共享键值表。分钟任务默认每 250 毫秒检查一次，待分钟结束约 2 秒且持久化进度追平后，从去重后的 Tick 批表重算。
-- **分钟结果允许修正。** 四张分钟表依次写入，短时间内可能进度不同。读取持久化 VP 时要结合版本清单，避免重复统计旧版价位。
+*TL2703 · 1 分钟 · 每格 1 Tick。点击截图查看原图。图中十字光标停在 14:53，右上角同时显示当前价位和整根柱的统计。*
 
-### 2. 从实时订阅和历史查询到浏览器
+> **数据口径**　V2 根据相邻 CTP 行情快照估算成交方向和各价位的成交量。气泡代表快照区间内的估算量，不能据此判断一笔委托有多大。看盘无需登录交易柜台，图上标注不会发送交易指令。
 
-```mermaid
-flowchart TB
-    S["ctp_snapshot_stream"] -->|常驻订阅| BOOK
-    T["orderflow_tick_stream"] -->|常驻订阅| LIVE
-    B[("bar_1m 与 footprint_1m")] --> HIST
-    O[("orderflow_tick")] --> HIST
-    subgraph GW["③ C++ Gateway · 127.0.0.1:8904"]
-        BOOK["最新快照与五档盘口"] --> WS["WebSocket 推送"]
-        LIVE["按合约维护当前分钟和分价明细"] --> PATCH["基准版本 · 价位绝对值 · 删除列表"]
-        PATCH --> WS
-        HIST["历史分页 · 区间气泡 · 恢复补查"] --> HTTP["HTTP 查询"]
-        HIST --> CHECK["分钟摘要核对"]
-        CHECK -->|纠正差异| LIVE
-    end
-    subgraph WEB["④ JavaScript · 足迹实验室"]
-        WS --> STORE["按合约与分钟合并版本"]
-        HTTP --> STORE
-        STORE --> CHART["足迹 · 盘口 · 气泡"]
-        STORE --> PROFILE["单柱及区间 VP / Delta"]
-        STORE --> DRAW["绘图标注与区间统计"]
-    end
-```
+## 看懂足迹图
 
-浏览器首次打开时先取历史数据，随后按版本更新变化的价位。Gateway 常驻订阅两张流表，多个网页共享同一份实时缓存。关闭网页不会停止行情采集。
+### 从一个价格读到整根柱
 
-Gateway 默认保存约 5 分钟 Tick 和 30 根分钟柱，每 10 分钟批量核对摘要。网页按可视范围加载历史气泡，区间 VP 由图上的分价数据汇总。日内时间跳跃超过 5 秒会标记疑似缺口，低活跃合约也可能触发。原始行情从未收到的时段需要另行补源。
+以截图中的 **14:53** 为例。把十字光标沿同一根柱上下移动，右上角的价位统计会改变，整柱统计保持不变。
 
-### 3. 独立的只读 Trader
-
-```mermaid
-flowchart LR
-    TD["CTP 交易前置"] --> SPI["TraderSpi 回调复制"]
-    subgraph TR["⑤ C++ futures_trader · TD-1 / TD-2"]
-        SPI --> Q["事件队列"]
-        Q --> S["TraderSession 认证与登录"]
-        S --> SCH["QueryScheduler 串行调度"]
-        S --> A["结算状态、资金、持仓和明细"]
-        S --> I["全市场普通期货合约"]
-        A --> SNAP["只读内存快照"]
-        I --> SNAP
-        I --> C["交易日 CSV 缓存"]
-    end
-    SCH -->|只读查询| TD
-```
-
-Trader 与行情采集、数据库和网页独立运行。默认查询间隔至少 1.1 秒，资金与持仓各约 10 秒刷新一次。完整批次成功后才更新快照，查询失败会标记旧值过期。查询全市场合约不会扩大行情订阅范围。
-
-## 启动与验证
-
-以下命令在 Linux 或 WSL 的 **`CTP_Futurehub/`** 目录执行。使用 C++20 编译器、CMake、OpenSSL 开发库和仓库中的 Linux CTP SDK。采集器和 Gateway 还需要 DolphinDB C++ SDK，将头文件放入 `vendor/ddb/include/`，动态库放入 `vendor/ddb/lib/libDolphinDBAPI.so`。
-
-> **数据库前提**　部署脚本会检查已有的 `dfs://market_tick/ctp_snapshot`。需先准备符合 [分区校验](collector/ddl/00_validate_market_tick.dos) 和 [快照结构校验](collector/ddl/01_validate_ctp_snapshot.dos) 的 TSDB 表及覆盖当前交易日的分区。空白节点不能直接跳到启动命令。
-
-### 1. 准备私有配置
-
-按需复制模板，已有文件请保留。填写后将私有文件权限设为 `600`，不要提交真实账号、密码、授权码或前置地址。
-
-| 组件 | 模板 → 本地文件 | 内容 |
+| 观察范围 | 图中读数 | 怎么理解 |
 | --- | --- | --- |
-| Collector | [account.example.csv](collector/config/account.example.csv) → `collector/config/account.local.txt` | CTP 行情登录、行情前置、DolphinDB 连接 |
-| Gateway | [ddb.example.conf](gateway/config/ddb.example.conf) → `gateway/config/ddb.local.conf` | 建议使用具备读取和流订阅权限的账号 |
-| Trader（可选） | [account.example.csv](trader/config/account.example.csv) → `trader/config/account.local.txt` | 交易前置、登录与客户端认证 |
+| 119.16 这一档 | 卖 0，买 0 | 这一档没有记录到成交，其他价位仍可能有成交。 |
+| 119.18 这一档 | 卖 24，买 143 | 左侧红色为主动卖量，右侧绿色为主动买量。该档 Δ = 143 − 24 = **+119 手**。 |
+| 14:53 整根柱 | Vol 303，Δ +189 | 这一分钟总成交量为 **303 手**，估算主动买量比主动卖量多 **189 手**。 |
 
-采集器与 Gateway 共用 [futures.csv](collector/config/futures.csv)，默认订阅 TL2703、TL2706。修改后重启两项服务。品种最小价位和乘数见 [instruments.csv](collector/config/instruments.csv)。V2 按北京时间和 TL 日盘处理，扩展夜盘品种还需适配时段与交易日历。
+### 选择合适的图层
 
-### 2. 编译并离线检查
+| 想回答的问题 | 使用工具 | 读图要点 |
+| --- | --- | --- |
+| 当前买卖盘各挂了多少手？ | 顶部「五档盘口」 | 看最新快照的买卖报价和挂单量。足迹格子记录的则是区间成交量。 |
+| 这段时间成交集中在哪些价位？ | 固定区间 VP | 横条越长，成交量越大。黄色 POC 标出该范围内成交量最大的价位。 |
+| 哪些价位买卖量相差较大？ | Delta Profile | 按价位查看买量减卖量。正值表示估算主动买量更多，负值表示主动卖量更多。 |
+| 同一方向的失衡是否连续出现？ | 「设置」→「失衡与延伸」 | 调整失衡比例和连续档数。图中的「买失衡 ×3」表示连续 3 档满足条件。 |
+| 如何只看较大的成交区间？ | 「设置」→「区间成交气泡」 | 提高最小手数，选择足迹叠加或仅气泡。需要看清格子时可直接关闭。 |
+
+## 复盘一段行情
+
+1. **定位时间。** 在左上角选择合约，取消「跟随最新」，向左拖动图表。需要更早的数据时点击「加载历史」。浏览历史时，后台继续接收实时行情。
+2. **调整精度。** 保留 `1 Tick` 可查看最细价格档。价位太密时调大合并档位，让每格覆盖多个相邻价格。这里调整的是价格刻度，柱周期仍为 1 分钟。
+3. **比较同一区间。** 按 `P` 画出固定区间 VP，找到 POC。再按 `D` 对相同起止时间绘制 Delta 分布，查看成交最集中的价位是否也是买卖量差异最大的价位。
+4. **标记观察结果。** 按 `W` 从指定位置绘制锚定成交量加权均价（VWAP），或按 `S` 框选一段时间和价格做统计。在「图层」中管理标注。
+5. **回到实时。** 点击右下角「回到最新」，检查底部行情时间与缺口提示。切换合约也会定位到最新行情。
+
+<details>
+<summary><strong>绘图与快捷键速查</strong></summary>
+
+| 工具 | 快捷键 | 工具 | 快捷键 |
+| --- | --- | --- | --- |
+| 趋势线 / 水平线 | `Alt+T` / `Alt+H` | 水平射线 / 垂直线 | `Alt+R` / `Alt+V` |
+| 矩形 / 文字 / 测量尺 | `R` / `T` / `M` | 多头 / 空头盈亏比 | `L` / `K` |
+| 区间 VP / Delta | `P` / `D` | 锚定 VWAP / 区间统计 | `W` / `S` |
+| 撤销 / 重做 | `Ctrl+Z` / `Ctrl+Y` | 删除选中对象 / 退出绘图 | `Delete` / `Esc` |
+
+选中对象后可拖动端点或整体移动。开启磁吸后，标注可对齐到开高低收、POC 和价格档。盈亏比工具支持拖动目标线和止损线，点击方向按钮即可切换多空。右上角「帮助」可随时查看快捷键。
+
+</details>
+
+## 首次使用
+
+**已部署的用户**　在运行 Gateway 的电脑上打开 [本机看板](http://127.0.0.1:8904/?symbol=TL2703)。默认合约为 TL2703 和 TL2706，实际列表取决于 [行情订阅配置](CTP_Futurehub/collector/config/futures.csv)。本机链接需要先启动服务。
+
+**首次部署的用户**　请先按 [安装与启动指南](CTP_Futurehub/README.md#启动与验证) 准备 Linux 或 WSL、C++20 构建环境、DolphinDB C++ SDK、数据库表和私有配置。实时采集需要有效的 CTP 行情账号。请将凭据保存在本地，勿提交到仓库。
+
+配置、编译和数据库部署完成后，在仓库根目录打开两个终端。已有服务运行时无需重复启动。
 
 ```bash
-cmake -S collector -B collector/build -DCMAKE_BUILD_TYPE=Release
-cmake --build collector/build -j2
-ctest --test-dir collector/build -E integration --output-on-failure
-./collector/run_futures.sh --check-config
-```
-
-### 3. 启动行情与看板
-
-首次部署或数据库重启后，在维护窗口执行部署命令。该命令会写入数据库对象并恢复订阅，不登录 CTP。先确认配置指向目标节点。
-
-```bash
-./collector/run_futures.sh --deploy
-```
-
-分别在两个终端运行以下命令。采集器会登录行情柜台，Gateway 脚本会编译并启动本机服务。已有实例时请勿重复启动。
-
-```bash
-# 终端 A
+# 终端 A · 连接行情柜台并采集数据
+cd CTP_Futurehub
 ./collector/start_market_data.sh
 ```
 
 ```bash
-# 终端 B
+# 终端 B · 启动浏览器看板服务
+cd CTP_Futurehub
 ./start_gateway.sh
 ```
 
-打开 [TL2703 看板](http://127.0.0.1:8904/?symbol=TL2703) 或 [健康检查](http://127.0.0.1:8904/api/health)。服务只供本机访问。各终端用 `Ctrl+C` 停止。
+关闭网页后，采集器和 Gateway 仍会运行。要停止某项服务，在对应终端按 `Ctrl+C`。
 
-### 4. 单独验证只读 Trader（可选）
+### 版本范围
 
-```bash
-cmake -S trader -B trader/build -DBUILD_TESTING=ON
-cmake --build trader/build -j2
-ctest --test-dir trader/build --output-on-failure
-./trader/start_trader.sh --check-config
-```
+- **行情与复盘**　V2 以 TL 日盘和北京时间为基准。接入夜盘品种前需适配交易时段和交易日历。
+- **只读账户查询**　独立的 [Trader](CTP_Futurehub/trader/README.md) 可查询结算确认状态、资金、持仓、持仓明细和期货合约。账户数据尚未接入网页。V2 不支持报单、撤单或自动确认结算。
+- **本机访问**　Gateway 默认监听 `127.0.0.1:8904`，供本机浏览器使用。请勿直接暴露到公网。
 
-上述命令不登录柜台。需要联网时，`./trader/start_trader.sh --verify` 会登录并等待五项数据就绪，最多等待 60 秒。
+## 常见问题
 
-`./trader/start_trader.sh --run` 用于持续运行。
+| 现象 | 建议检查 |
+| --- | --- |
+| 网页打不开 | 确认 Gateway 已启动，在同一台电脑打开 [健康检查](http://127.0.0.1:8904/api/health)，查看服务、数据库和订阅状态。 |
+| 有历史足迹，五档盘口却为空 | 盘口需要 Gateway 启动后收到新快照。若 `snapshotAgeMs` 为 `-1`，说明本次启动后尚未收到快照。 |
+| 价格在变，足迹没有更新 | 对比健康检查中的 `snapshots` 和 `ticks`。前者增长而后者长期不变时，检查订单流计算与写入。 |
+| 底部显示「等待行情」或「缺口待核对」 | 先核对交易时段和最后行情时间。历史画面会保留。时间跳跃也可能由成交稀疏引起，需结合原始快照判断缺失范围。 |
 
-## 源码与运维文档
+## 技术文档
 
-[行情采集与 WAL](collector/docs/collector.md) · [订单流与历史重算](collector/docs/orderflow.md) · [Gateway 接口与回放](gateway/README.md) · [Trader 配置与恢复](trader/README.md) · [网页入口](web/footprint.html) · [绘图交互](web/drawing-controller.js)
+[系统架构与数据流](CTP_Futurehub/README.md#系统架构) · [行情采集与故障恢复](CTP_Futurehub/collector/docs/collector.md) · [订单流与历史重算](CTP_Futurehub/collector/docs/orderflow.md) · [Gateway 接口与回放](CTP_Futurehub/gateway/README.md) · [只读交易服务](CTP_Futurehub/trader/README.md)
