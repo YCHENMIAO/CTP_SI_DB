@@ -1,0 +1,5 @@
+dbPath="dfs://market_tick"
+target=loadTable(dbPath,`ctp_snapshot)
+sm=schema(target)
+if(sm.engineType!="TSDB" || sm.partitionColumnName!="TradingDay" || sm.partitionTypeName!="RANGE"){throw "Unexpected snapshot database"}
+if(today()<first(sm.partitionSchema) || today()>=last(sm.partitionSchema)){throw "Missing trading partition"}

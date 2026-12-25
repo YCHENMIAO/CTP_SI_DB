@@ -1,0 +1,32 @@
+p="dfs://market_tick"
+raw=loadTable(p,`ctp_snapshot)
+of=loadTable(p,`orderflow_tick)
+b=loadTable(p,`bar_1m)
+f=loadTable(p,`footprint_1m)
+v=loadTable(p,`vp_1m)
+vm=loadTable(p,`vp_1m_manifest)
+rn=exec count(*) from raw
+tn=exec count(*) from of
+bn=exec count(*) from b
+fn=exec count(*) from f
+vn=exec count(*) from v
+mn=exec count(*) from vm
+vol=exec sum(VolumeDelta) from of
+bv=exec sum(volume) from b
+fv=exec sum(totalVolume+unclassifiedVolume) from f
+uv=exec sum(unclassifiedVolume) from f
+vbad=0l
+months=schema(raw).partitionSchema
+for(i in 0:(size(months)-1)){
+ lo=months[i]
+ hi=months[i+1]
+ nr=exec count(*) from raw where TradingDay>=lo, TradingDay<hi
+ if(nr==0){continue}
+ nt=exec count(*) from of where TradingDay>=lo, TradingDay<hi, AlgorithmVersion=1
+ if(nt!=nr){throw "Tick count mismatch "+string(lo)}
+ bad=exec count(*) from of where TradingDay>=lo, TradingDay<hi, (VolumeDelta!=BuyVolume+SellVolume+UnclassifiedVolume or Delta!=BuyVolume-SellVolume)
+ vbad+=bad
+}
+bbad=exec count(*) from b where volume!=buyVolume+sellVolume+unclassifiedVolume or delta!=buyVolume-sellVolume or firstTickId!=long(firstEventTime) or lastTickId!=long(lastEventTime)
+if(rn!=tn || bn!=fn || vol!=bv || bv!=fv || vbad!=0 || bbad!=0){throw "Derived verification failed"}
+dict(["snapshots","ticks","bars","footprints","vpRows","manifests","volume","unclassified","tickErrors","barErrors"],[rn,tn,bn,fn,vn,mn,vol,uv,vbad,bbad])

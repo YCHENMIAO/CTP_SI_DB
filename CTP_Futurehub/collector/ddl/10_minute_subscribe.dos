@@ -1,0 +1,17 @@
+qName=streamName+"_pending_v1"
+minuteAction=action+"_minutes_v1"
+minuteSuffix="/"+streamName+"/"+minuteAction
+if(!defined(qName,SHARED)){
+ share(keyedTable(`d`sym`ts,1024:0,`d`sym`ts`mark,[DATE,SYMBOL,TIMESTAMP,LONG]),qName)
+}
+workers=getStreamingStat().subWorkers
+if(!rows(workers) || !any(endsWith(string(workers.topic),minuteSuffix))){
+ // Reconstruct volatile minute keys from the retained stream on node restart.
+ subscribeTable(tableName=streamName,actionName=minuteAction,offset=long(pm.diskOffset),handler=flowDirtyV1{qName,streamName,},msgAsTable=true,batchSize=1000,throttle=0.1,reconnect=true)
+}
+jobName=action+"_drain_v1"
+jobs=getRecentJobs(1000)
+if(!any((startsWith(string(jobs.jobId),jobName)) && isNull(jobs.endTime))){
+ submitJob(jobName,"CTP closed minutes",flowWorkerV1,dbPath,qName,getConfig("localSite")+suffix)
+}
+true

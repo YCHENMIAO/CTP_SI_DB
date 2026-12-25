@@ -1,0 +1,71 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "collector configure",
+      "type": "process",
+      "command": "/usr/bin/cmake",
+      "args": [
+        "-S",
+        "${workspaceFolder}/collector",
+        "-B",
+        "${workspaceFolder}/collector/build",
+        "-DCMAKE_BUILD_TYPE=Debug",
+        "-DBUILD_TESTING=ON",
+        "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"
+      ],
+      "problemMatcher": []
+    },
+    {
+      "label": "collector build",
+      "type": "process",
+      "command": "/usr/bin/cmake",
+      "args": [
+        "--build",
+        "${workspaceFolder}/collector/build",
+        "--target",
+        "futures_collector",
+        "-j2"
+      ],
+      "dependsOn": "collector configure",
+      "problemMatcher": [
+        "$gcc"
+      ],
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      }
+    },
+    {
+      "label": "trader configure",
+      "type": "process",
+      "command": "/usr/bin/cmake",
+      "args": [
+        "-S",
+        "${workspaceFolder}/trader",
+        "-B",
+        "${workspaceFolder}/trader/build",
+        "-DCMAKE_BUILD_TYPE=Debug",
+        "-DBUILD_TESTING=ON",
+        "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"
+      ],
+      "problemMatcher": []
+    },
+    {
+      "label": "trader build",
+      "type": "process",
+      "command": "/usr/bin/cmake",
+      "args": [
+        "--build",
+        "${workspaceFolder}/trader/build",
+        "--target",
+        "futures_trader",
+        "-j2"
+      ],
+      "dependsOn": "trader configure",
+      "problemMatcher": [
+        "$gcc"
+      ]
+    }
+  ]
+}

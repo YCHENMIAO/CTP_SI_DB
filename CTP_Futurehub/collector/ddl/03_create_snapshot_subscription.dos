@@ -1,0 +1,11 @@
+action="ctp_snapshot_to_dfs"
+suffix="/"+streamName+"/"+action
+workers=getStreamingStat().subWorkers
+if(rows(workers)==0 || !any(endsWith(string(workers.topic),suffix))){
+ // Missing persisted offsets must never default to the live tail.
+ processed=getTopicProcessedOffset(getConfig("localSite")+suffix)
+ if(processed>=pm.totalSize){throw "Snapshot offset exceeds stream size"}
+ resumeAt=iif(processed<0,long(pm.diskOffset),long(processed)+1)
+ if(resumeAt<pm.diskOffset){throw "Retention gap: restore missing WAL before subscribing"}
+ subscribeTable(tableName=streamName,actionName=action,offset=resumeAt,handler=target,msgAsTable=true,batchSize=1000,throttle=0.1,persistOffset=true,reconnect=true)
+}

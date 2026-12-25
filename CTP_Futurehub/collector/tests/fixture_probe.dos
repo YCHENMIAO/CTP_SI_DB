@@ -1,0 +1,7 @@
+a=select top 1 * from loadTable("dfs://market_tick",`ctp_snapshot) where TradingDay>=2026.01.01
+update a set InstrumentID=`PROBE,LastPrice=1.0
+tableInsert{fixture_stream_143754}(a)
+update a set LastPrice=2.0
+tableInsert{fixture_stream_143754}(a)
+sleep(500)
+getPersistenceMeta(fixture_stream_143754)

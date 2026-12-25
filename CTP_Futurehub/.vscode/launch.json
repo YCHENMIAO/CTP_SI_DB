@@ -1,0 +1,97 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "期货：采集器配置检查（不登录）",
+      "type": "cppdbg",
+      "request": "launch",
+      "program": "${workspaceFolder}/collector/build/futures_collector",
+      "args": [
+        "--check-config"
+      ],
+      "cwd": "${workspaceFolder}/collector",
+      "stopAtEntry": false,
+      "externalConsole": false,
+      "MIMode": "gdb",
+      "miDebuggerPath": "/usr/bin/gdb",
+      "preLaunchTask": "collector build",
+      "setupCommands": [
+        {
+          "text": "-enable-pretty-printing",
+          "ignoreFailures": true
+        }
+      ]
+    },
+    {
+      "name": "期货：行情采集器（独占运行）",
+      "type": "cppdbg",
+      "request": "launch",
+      "program": "${workspaceFolder}/collector/build/futures_collector",
+      "args": [
+        "--run"
+      ],
+      "cwd": "${workspaceFolder}/collector",
+      "stopAtEntry": false,
+      "externalConsole": false,
+      "MIMode": "gdb",
+      "miDebuggerPath": "/usr/bin/gdb",
+      "preLaunchTask": "collector build",
+      "setupCommands": [
+        {
+          "text": "-enable-pretty-printing",
+          "ignoreFailures": true
+        }
+      ]
+    },
+    {
+      "name": "Trader 配置检查（离线）",
+      "type": "cppdbg",
+      "request": "launch",
+      "program": "${workspaceFolder}/trader/build/futures_trader",
+      "args": [
+        "--check-config"
+      ],
+      "cwd": "${workspaceFolder}/trader",
+      "stopAtEntry": false,
+      "externalConsole": false,
+      "MIMode": "gdb",
+      "miDebuggerPath": "/usr/bin/gdb",
+      "preLaunchTask": "trader build",
+      "setupCommands": [
+        {
+          "text": "-enable-pretty-printing",
+          "ignoreFailures": true
+        },
+        {
+          "text": "-interpreter-exec console \"handle SIGUSR1 nostop noprint pass\"",
+          "ignoreFailures": false
+        }
+      ]
+    },
+    {
+      "name": "Trader 只读登录（连接交易柜台）",
+      "type": "cppdbg",
+      "request": "launch",
+      "program": "${workspaceFolder}/trader/build/futures_trader",
+      "args": [
+        "--run"
+      ],
+      "cwd": "${workspaceFolder}/trader",
+      "stopAtEntry": false,
+      "externalConsole": false,
+      "MIMode": "gdb",
+      "miDebuggerPath": "/usr/bin/gdb",
+      "preLaunchTask": "trader build",
+      "setupCommands": [
+        {
+          "text": "-enable-pretty-printing",
+          "ignoreFailures": true
+        },
+        {
+          "text": "-interpreter-exec console \"handle SIGUSR1 nostop noprint pass\"",
+          "ignoreFailures": false
+        }
+      ]
+    }
+  ]
+}

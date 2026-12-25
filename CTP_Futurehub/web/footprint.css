@@ -1,0 +1,116 @@
+*{box-sizing:border-box}
+:root{color-scheme:dark;--bg:#0c1521;--panel:#121f2e;--edge:#283849;--text:#c7d6e6;--accent:#5de1c1;font:13px system-ui,"Microsoft YaHei",sans-serif;color:var(--text);background:var(--bg)}
+body{margin:0;height:100vh;height:100dvh;display:grid;grid-template-rows:48px minmax(0,1fr) 30px;overflow:hidden}
+[hidden]{display:none!important}
+button,select,input{font:inherit;color:inherit;accent-color:var(--accent)}
+button,select{cursor:pointer}
+button,strong,label,.ticker,header,footer,main,h2,#editor{display:flex;align-items:center;gap:8px}
+button{border:0;background:none;border-radius:6px;justify-content:center;height:33px;padding:0 8px;white-space:nowrap}
+button:hover:enabled,select:hover{background:#203349;color:#fff}
+button:disabled{opacity:.32;cursor:default}
+button[aria-pressed=true],button[aria-expanded=true],.accept{background:#153d40;color:var(--accent)}
+svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+header{padding:0 12px;gap:6px;border-bottom:1px solid var(--edge)}
+header strong{font-size:15px;color:#eef6ff;padding-right:18px;border-right:1px solid var(--edge);margin-right:12px}
+header strong svg{color:var(--accent);stroke-width:3;width:23px;height:23px}
+header i{height:19px;border-right:1px solid var(--edge);margin:0 4px}
+small{font-size:11px;color:#a3b7ca;background:#1a293a;border-radius:4px;padding:3px 6px}
+.spacer{flex:1}
+select,input[type=number],#note-value{border:1px solid #30455a;background:#152437;border-radius:5px;padding:5px 6px;min-width:0}
+main{align-items:stretch;gap:0;position:relative;min-height:0}
+nav{display:flex;flex-direction:column;align-items:center;width:46px;flex:none;gap:4px;overflow:auto;padding:8px 0;border-right:1px solid var(--edge);scrollbar-width:thin}
+nav button{width:35px;flex:none}
+nav button svg{width:20px;height:20px}
+hr{border:none;border-top:1px solid var(--edge);width:26px}
+#workspace{min-width:0;flex:1;position:relative;display:grid;grid-template-rows:33px minmax(0,1fr);background:#101b29}
+.ticker{padding:0 14px;gap:16px;color:#9caec1;font-variant-numeric:tabular-nums;font-size:12px}
+.ticker b{color:#e1ebf4;font-size:14px}
+#last{font-size:17px}
+.sell{color:#ff8d9a}.buy,#last,#status{color:var(--accent)}.gold{color:#edc16e}
+#chart{min-width:0;min-height:0;overflow:hidden}
+#chart.drawing{touch-action:none}
+#chart.drawing *{cursor:crosshair!important}
+#tooltip,#editor,aside,dialog,#message{background:#111f30f7;border:1px solid #34495f;box-shadow:0 8px 30px #0005;z-index:5;border-radius:9px;color:var(--text)}
+#tooltip,#editor,#message{position:absolute}
+#tooltip{pointer-events:none;top:42px;left:10px;padding:9px 12px;font-size:12px;line-height:1.7}
+#editor{top:40px;left:10px;padding:5px;flex-wrap:wrap;gap:4px;max-width:calc(100% - 16px)}
+#editor input{width:27px;border:0;background:transparent;cursor:pointer}
+#message{bottom:38px;left:50%;transform:translateX(-50%);padding:8px 16px;pointer-events:none}
+#message:empty{display:none}
+aside{width:min(314px,90vw);position:absolute;right:6px;top:4px;max-height:calc(100% - 8px);padding:12px 18px 18px;overflow:auto;z-index:10}
+#layers{width:min(240px,90vw);right:min(100px,5vw)}
+h2{justify-content:space-between;font-size:15px;margin:0 0 8px}
+h2 button{font-size:22px}
+h3{color:var(--accent);border-top:1px solid var(--edge);padding-top:15px;margin:14px 0 6px;font-size:12px;font-weight:500}
+aside label{justify-content:space-between;min-height:36px;cursor:pointer}
+aside input[type=range]{width:108px}
+output{margin-left:auto;color:#91adc8;font-variant-numeric:tabular-nums}
+aside input[type=checkbox]{appearance:none;background:#394a5e;width:30px;height:17px;padding:3px;border-radius:12px;cursor:pointer}
+aside input[type=checkbox]:before{display:block;content:"";background:white;width:11px;height:11px;border-radius:50%}
+aside input:checked{background:#228a79}
+aside input:checked:before{transform:translateX(13px)}
+aside>button{border:1px solid var(--edge);width:100%;margin-top:10px}
+p{font-size:12px;color:#92a7be;line-height:1.65}
+footer{padding:0 10px;font-size:12px;color:#9fb2c7;border-top:1px solid var(--edge);gap:12px;white-space:nowrap}
+footer button{height:26px}
+footer small{color:#e6bc73;background:#332b20}
+#reset{color:var(--accent)}
+dialog{width:min(330px,94vw)}
+dialog::backdrop{background:#02091277}
+#note-value{width:100%;padding:10px}
+form div{display:flex;justify-content:flex-end;gap:12px;margin-top:16px}
+@media(max-width:900px){.extra,header strong span{display:none}header strong{margin:0;padding-right:6px}}
+@media(max-width:640px){
+header{gap:2px;padding:0 4px;font-size:12px}header button{padding:0 5px}header span,header strong,header i,footer small,#status,.ticker .gold{display:none}
+nav{width:38px;gap:2px}nav button{height:31px}
+footer{padding:0 4px;gap:3px;font-size:11px}footer button{padding:0 4px}
+#drawing-status{max-width:27vw;overflow:hidden;text-overflow:ellipsis}
+.ticker{padding:0 6px;gap:7px;font-size:11px}.ticker b,#last{font-size:13px}
+#editor{left:4px;font-size:11px}
+}
+
+#help{width:min(342px,calc(100vw - 12px));background:#111f30}
+#help table{border-collapse:collapse;width:100%;font-size:13px}
+#help th,#help td{text-align:left;padding:10px 0;border-bottom:1px solid var(--edge)}
+#help th{font-weight:500;color:#95adc3;font-size:12px}
+#help tr>:last-child{text-align:right;white-space:nowrap}
+#help tbody tr:last-child td{border:0}
+#help kbd{display:inline-block;background:#1c3044;border:1px solid #38536c;border-radius:5px;padding:3px 7px;font:12px ui-monospace,monospace;color:#d9ecff}
+@media(max-width:365px){header small{display:none}header button{padding:0 3px}}
+.flow-tool{color:#76d7f5}
+#flow-summary,#flow-hint{position:absolute;z-index:4;background:#101f30f7;border:1px solid #37536a;border-radius:8px;box-shadow:0 5px 22px #050c1666}
+#flow-summary{width:224px;right:64px;bottom:calc(15% + 38px);padding:9px 13px 12px;max-height:60%;overflow:auto;font-size:12px;font-variant-numeric:tabular-nums}
+#flow-summary h2{font-size:13px;margin:0;color:#89dcfb}
+#flow-summary button{height:24px}
+#flow-details div{display:flex;justify-content:space-between;gap:10px;padding:4px 0;color:#9fb5ca}
+#flow-details b{color:#f2f6fa;font-weight:500}
+#flow-details .positive{color:#56e2bd}
+#flow-details .negative{color:#ff95a1}
+#flow-details .peak{color:#ffcf76}
+#flow-details div:first-child{border-bottom:1px solid #2a4257;padding-bottom:8px;margin-bottom:4px}
+#flow-hint{bottom:38px;left:50%;transform:translateX(-50%);padding:8px 14px;pointer-events:none;font-size:12px;max-width:94%;width:max-content}
+@media(max-width:640px){#flow-summary{right:5px;bottom:32px;width:200px;max-height:38%}#flow-hint{bottom:8px}}
+@media(max-height:710px){nav{gap:1px}nav button{height:30px}nav hr{margin:4px 0}}
+
+#book{position:relative;font-size:13px;color:#a6c8e1;cursor:pointer;white-space:nowrap}
+#depth{position:absolute;z-index:1000;top:28px;left:0;background:#101b29;box-shadow:0 8px 24px #0008;border:1px solid #374f65;padding:10px;font:13px monospace}
+#depth td,#depth th{padding:5px 9px;text-align:right}
+#depth td:nth-child(-n+2){color:#58d3b5}
+#depth td:nth-child(n+3){color:#f58c9b}
+#status.warn{color:#ffbc65}
+header:has(#book[open]){overflow:visible;position:relative;z-index:80}
+/* Keep the active tool legible under the pointer and during keyboard use. */
+.drawing-toolbar button[aria-pressed=true]{
+  background:#164441;color:var(--accent);box-shadow:inset 3px 0 var(--accent)
+}
+.drawing-toolbar button:focus-visible{outline:2px solid #8acbff;outline-offset:1px}
+.drawing-toolbar button svg{pointer-events:none}
+.drawing-toolbar{overflow-x:hidden;overscroll-behavior:contain}
+
+#rr-fields{display:flex;gap:9px;align-items:center;flex-wrap:wrap;font-size:12px}
+#rr-fields label{gap:4px}
+#editor #rr-fields input{width:78px;padding:4px;border-radius:4px;background:#203349;color:#e7f1ff;cursor:text;font-variant-numeric:tabular-nums}
+#editor #rr-fields #rr-lots{width:54px}
+#rr-fields label:nth-child(2){color:#48d8b5}
+#rr-fields label:nth-child(3){color:#ff8898}
+@media(max-height:800px){.drawing-toolbar{gap:1px;padding-block:4px}.drawing-toolbar button{height:clamp(26px,calc((100dvh - 134px)/18),33px)}.drawing-toolbar hr{margin:4px 0}}

@@ -1,0 +1,6 @@
+fixturePath="dfs://futures_fixture_143754"
+if(!existsDatabase(fixturePath)){
+ base=loadTable("dfs://market_tick",`ctp_snapshot)
+ db=database(fixturePath,RANGE,2019.01.01 2036.01.01,engine="TSDB")
+ db.createPartitionedTable(select top 0 * from base,`ctp_snapshot,`TradingDay,sortColumns=schema(base).sortColumns,keepDuplicates=LAST)
+}

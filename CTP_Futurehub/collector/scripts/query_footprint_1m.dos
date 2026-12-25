@@ -1,0 +1,5 @@
+dbPath="dfs://market_tick";
+sym=`si2609;
+startTime=temporalAdd(now(),-1,`H);
+select * from loadTable(dbPath,`footprint_1m)
+where symbol=sym,barStart>=startTime order by barStart;

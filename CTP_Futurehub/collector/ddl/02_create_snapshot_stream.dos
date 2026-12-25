@@ -1,0 +1,9 @@
+streamName="ctp_snapshot_stream"
+if(!defined(streamName,SHARED)){
+ enableTableShareAndPersistence(table=streamTable(initialRows:0,sm.colDefs.name,sm.colDefs.typeInt),tableName=streamName,asynWrite=true,compress=true,cacheSize=cacheRows,retentionMinutes=1440,flushMode=1,preCache=preloadRows)
+}
+st=objByName(streamName)
+ss=schema(st)
+if(!eqObj(string(ss.colDefs.name),string(expectedNames)) || !eqObj(ss.colDefs.typeInt,sm.colDefs.typeInt)){throw "Stream field mismatch"}
+pm=getPersistenceMeta(st)
+if(!pm.asynWrite){throw "Expected persistent asynchronous stream"}

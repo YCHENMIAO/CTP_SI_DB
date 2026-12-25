@@ -1,0 +1,2 @@
+// Read-only, supply queryDay as DATE
+select count(*) as snapshots from loadTable("dfs://market_tick",`ctp_snapshot) where TradingDay=queryDay group by InstrumentID

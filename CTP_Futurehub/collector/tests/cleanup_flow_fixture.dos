@@ -1,0 +1,16 @@
+// Explicit teardown after stop_flow_fixture.dos. Never take a database name from caller settings.
+if(defined("flow_fixture_stream_153345_pending_v1",SHARED)){throw "Stop the fixture workers first"}
+pub=getStreamingStat().pubTables
+if(rows(pub)>0 && any(string(pub.tableName)=="flow_fixture_stream_153345")){throw "Fixture stream still in use"}
+if(existsDatabase("dfs://flow_fixture_153345")){
+    fixtureNames=getTables(database("dfs://flow_fixture_153345"))
+    if(size(fixtureNames)!=5 || !all(string(fixtureNames) in ["bar_1m","footprint_1m","orderflow_tick","vp_1m","vp_1m_manifest"])){throw "Unexpected fixture tables"}
+}
+if(defined("flow_fixture_stream_153345",SHARED)){
+    dropStreamTable(tableName="flow_fixture_stream_153345")
+}
+if(existsDatabase("dfs://flow_fixture_153345")){
+    dropDatabase("dfs://flow_fixture_153345")
+}
+print(existsDatabase("dfs://flow_fixture_153345"))
+print(defined("flow_fixture_stream_153345",SHARED))

@@ -1,0 +1,16 @@
+// Canonical VP export query. Set the target before running.
+targetSymbol = `si2609;
+targetBarStart = 2026.08.24T09:30:00.000;
+dbPath = "dfs://market_tick";
+manifest = loadTable(dbPath, `vp_1m_manifest);
+vp = loadTable(dbPath, `vp_1m);
+
+committed = select top 1 * from manifest
+            where symbol=targetSymbol,barStart=targetBarStart
+            order by revision desc;
+if(rows(committed)==0) throw "No committed Volume Profile";
+targetRevision = committed.revision[0];
+select levelIndex,priceLevel,volume,tickCount
+from vp
+where symbol=targetSymbol,barStart=targetBarStart,revision=targetRevision
+order by levelIndex;

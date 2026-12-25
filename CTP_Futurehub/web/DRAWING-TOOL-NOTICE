@@ -1,0 +1,6 @@
+Rectangle Drawing Tool adapted from TradingView Lightweight Charts official plugin example.
+Copyright TradingView, Inc. Licensed under Apache License 2.0.
+https://github.com/tradingview/lightweight-charts/blob/master/plugin-examples/src/plugins/rectangle-drawing-tool/rectangle-drawing-tool.ts
+Local modifications: cancellation removes preview; clear and count methods; toolbar integration with custom footprint series.
+Includes @tradingview/lwc-toolkit 1.0.0 (Apache-2.0) and isBusinessDay from lightweight-charts 5.0.8 (Apache-2.0).
+See LIGHTWEIGHT-CHARTS-LICENSE. Bundled source and build dependencies are in work/drawing-source.

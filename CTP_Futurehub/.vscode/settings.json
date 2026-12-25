@@ -1,0 +1,15 @@
+{
+  "files.exclude": {
+    "**/build": true,
+    "**/flow": true,
+    "collector/wal": true
+  },
+  "cmake.configureOnOpen": false,
+  "C_Cpp.default.includePath": [
+    "${workspaceFolder}/collector/include",
+    "${workspaceFolder}/trader/include",
+    "${workspaceFolder}/common/include",
+    "${workspaceFolder}/vendor/ctp/include",
+    "${workspaceFolder}/vendor/ddb/include"
+  ]
+}

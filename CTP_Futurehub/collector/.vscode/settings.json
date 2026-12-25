@@ -1,0 +1,15 @@
+{
+  "cmake.buildDirectory": "${workspaceFolder}/build",
+  "cmake.buildType": "Debug",
+  "cmake.configureSettings": {
+    "BUILD_TESTING": true
+  },
+  "cmake.parallelJobs": 2,
+  "C_Cpp.default.configurationProvider": "ms-vscode.cmake-tools",
+  "git.path": "/usr/bin/git",
+  "files.exclude": {
+    "build": true,
+    "flow": true,
+    "wal": true
+  }
+}

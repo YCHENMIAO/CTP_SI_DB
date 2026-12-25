@@ -1,0 +1,28 @@
+// dbPath, streamName and action supplied by deployer
+db=database(dbPath)
+names=`TradingDay`ActionDay`ExchangeID`InstrumentID`UpdateTime`UpdateMillisec`EventTime`LastPrice`Volume`Turnover`OpenInterest`VolumeDelta`TurnoverDelta`OpenInterestDelta`TradeAvgPrice`BuyVolume`SellVolume`Delta`UnclassifiedVolume`PriceTick`VolumeMultiple`PriceLevels`BuyVolumes`SellVolumes`BookState`QueueSlackVolume`ExpansionTicks`AlgorithmVersion`QualityFlags
+types=[DATE,DATE,SYMBOL,SYMBOL,SECOND,INT,TIMESTAMP,DOUBLE,INT,DOUBLE,DOUBLE,LONG,DOUBLE,DOUBLE,DOUBLE,LONG,LONG,LONG,LONG,DOUBLE,INT,LONG[],LONG[],LONG[],CHAR,LONG,INT,INT,INT]
+sortKeys=`ExchangeID`InstrumentID`AlgorithmVersion`EventTime
+if(!existsTable(dbPath,`orderflow_tick)){
+ db.createPartitionedTable(table(1:0,names,types),`orderflow_tick,`TradingDay,sortColumns=sortKeys,keepDuplicates=LAST)
+}
+target=loadTable(dbPath,`orderflow_tick)
+sm=schema(target)
+if(!eqObj(string(sm.colDefs.name),string(names)) || !all(sm.colDefs.typeInt==types) || sm.keepDuplicates!="LAST" || !eqObj(string(sm.sortColumns),string(sortKeys))){throw "orderflow_tick incompatible"}
+bar=loadTable(dbPath,`bar_1m)
+extra=`volume`turnover`openInterestDelta`buyVolume`sellVolume`delta`unclassifiedVolume`algorithmVersion
+if(rows(schema(bar).colDefs)==18){
+ addColumn(bar,extra,[LONG,DOUBLE,DOUBLE,LONG,LONG,LONG,LONG,INT])
+}
+// Keep the DFS schema at LONG/LONG[] for historical and direct batch writes.
+streamTypes=copy(types)
+streamTypes[11 15 16 17 18 25]=INT
+streamTypes[21 22 23]=INT[]
+if(!defined(streamName,SHARED)){
+ enableTableShareAndPersistence(table=streamTable(initialRows:0,names,streamTypes),tableName=streamName,asynWrite=true,compress=true,cacheSize=cacheRows,retentionMinutes=1440,flushMode=1,preCache=preloadRows)
+}
+st=objByName(streamName)
+ss=schema(st)
+if(!eqObj(string(ss.colDefs.name),string(names)) || !all(ss.colDefs.typeInt==streamTypes)){throw "Stream incompatible"}
+pm=getPersistenceMeta(st)
+if(!pm.asynWrite){throw "Expected persistent orderflow stream"}

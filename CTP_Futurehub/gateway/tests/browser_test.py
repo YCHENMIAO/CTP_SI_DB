@@ -1,0 +1,33 @@
+from playwright.sync_api import sync_playwright
+with sync_playwright() as w:
+ b=w.chromium.launch()
+ p=b.new_page()
+ errors=[]
+ p.on("pageerror",lambda e: errors.append(str(e)))
+ p.add_init_script("window.WebSocket=class extends WebSocket{constructor(...a){super(...a);window.testSocket=this}}")
+ def wait():
+  p.wait_for_function("document.querySelector('#count').textContent*1>0 && document.querySelector('#status').textContent!=='连接中'",timeout=12000)
+ p.goto('http://127.0.0.1:8904/?symbol=TL2703')
+ wait()
+ p.click('#tool-horizontal')
+ p.locator('#chart').click(position={'x':350,'y':220})
+ p.wait_for_timeout(250)
+ for s in ['TL2706','TL2703']:
+  p.select_option('#contract',s)
+  p.wait_for_url('**/?symbol='+s)
+  wait()
+  print(s,p.inner_text('#drawing-status'),p.is_checked('#follow'),p.inner_text('#updated'),flush=True)
+ p.click('#older')
+ p.wait_for_timeout(1200)
+ print('page',p.inner_text('#count'),flush=True)
+ p.evaluate("testSocket.close()")
+ p.wait_for_timeout(2100)
+ print('restart',p.inner_text('#status'),p.inner_text('#count'),flush=True)
+ p.goto('http://127.0.0.1:18904/?symbol=TL_R101')
+ wait()
+ p.wait_for_timeout(1500)
+ print('depth',p.locator('#depth tr').count(),p.inner_text('#status'),flush=True)
+ p.evaluate("document.querySelector('#bubble-mode').value='overlay';document.querySelector('#bubble-mode').dispatchEvent(new Event('change',{bubbles:true}))")
+ p.wait_for_timeout(1200)
+ print('bubble',p.evaluate("performance.getEntriesByType('resource').filter(x=>x.name.includes('bubbles')).map(x=>x.responseStatus)"),'errors',errors[:3])
+ b.close()

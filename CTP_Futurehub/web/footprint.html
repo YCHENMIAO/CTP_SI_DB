@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>足迹实验室 · 期货订单流</title>
+<link rel="stylesheet" href="/footprint-assets/footprint.css"></head>
+<body>
+<header>
+  <strong><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 6v12M9 2v20M14 8v8M19 4v16"/></svg><span>足迹实验室</span></strong>
+  <select aria-label="合约" id="contract"></select><details id="book"><summary>五档盘口</summary><table id="depth"></table></details><small>1m</small>
+  <label><select aria-label="合并档位" id="group"><option value="1" selected>1 Tick</option><option value="2" >2 Tick</option><option value="4" >4 Tick</option></select></label>
+  <div class="spacer"></div>
+  <button id="undo-drawing" title="撤销 Ctrl+Z" aria-label="撤销 Ctrl+Z" ><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M8 4 3 9l5 5M3 9h11a6 6 0 0 1 0 12"/></svg></button>
+  <button id="redo-drawing" title="重做 Ctrl+Y" aria-label="重做 Ctrl+Y" ><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M16 4l5 5-5 5m5-5H10a6 6 0 0 0 0 12"/></svg></button>
+  <i></i>
+  <button id="show-layers" title="图层" aria-label="图层" aria-expanded="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></svg><span>图层</span></button>
+  <button id="show-settings" title="设置" aria-label="设置" aria-expanded="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h5m4 0h9M3 17h10m4 0h4M10 4a2 2 0 1 0 .01 0M15 15a2 2 0 1 0 .01 0"/></svg><span>设置</span></button>
+  <button id="show-help" title="绘图快捷键" aria-label="帮助" aria-controls="help" aria-expanded="false">
+    <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 4.5 2.6Q12 12.4 12 14M12 17h.01"/></svg><span>帮助</span>
+  </button>
+  <button id="fullscreen" title="全屏" aria-label="全屏" ><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6"/></svg></button>
+</header>
+<main>
+<nav class="drawing-toolbar" aria-label="绘图工具">
+<button id="tool-browse" title="浏览与选择 Esc" aria-label="浏览与选择 Esc" data-tool="browse"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2v6m0 8v6M2 12h6m8 0h6 M12 5a7 7 0 1 0 .01 0"/></svg></button>
+<button id="tool-trend" title="趋势线 Alt+T" aria-label="趋势线 Alt+T" data-tool="trend"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 18 19 6 M4 16a2 2 0 1 0 .01 0M20 2a2 2 0 1 0 .01 0"/></svg></button>
+<button id="tool-horizontal" title="水平线 Alt+H" aria-label="水平线 Alt+H" data-tool="horizontal"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12h20M12 10a2 2 0 1 0 .01 0"/></svg></button>
+<button id="tool-ray" title="水平射线 Alt+R" aria-label="水平射线 Alt+R" data-tool="ray"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 12h16M4 10a2 2 0 1 0 .01 0"/></svg></button>
+<button id="tool-vertical" title="垂直线 Alt+V" aria-label="垂直线 Alt+V" data-tool="vertical"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2v20M10 12h4"/></svg></button>
+<button id="tool-rectangle" title="矩形 R" aria-label="矩形 R" data-tool="rectangle"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5h18v14H3zM2 4h3v3H2zM19 17h3v3h-3z"/></svg></button>
+<button id="tool-text" title="文字 T" aria-label="文字 T" data-tool="text"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 7V4h14v3M12 4v16M8 20h8"/></svg></button>
+<button id="tool-measure" title="测量尺 M" aria-label="测量尺 M" data-tool="measure"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 16 16 2l6 6L8 22zM6 12l3 3m0-6 2 2m1-5 3 3"/></svg></button>
+<button id="tool-position" data-tool="position" title="盈亏比 · 多头 L / 空头 K" aria-label="盈亏比"><svg viewBox="0 0 24 24"><path stroke="#55dabb" d="M3 12V3h18v9M12 10V5m-3 3 3-3 3 3"/><path stroke="#ff8294" d="M3 12v9h18v-9m-9 2v5m-3-3 3 3 3-3"/><path d="M2 12h20"/></svg></button>
+<hr>
+<button class="flow-tool" id="tool-rangeVP" title="固定区间 VP · P" aria-label="固定区间 VP" data-tool="rangeVP"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3v18M3 5h10v3H3m0 2h17v3H3m0 2h12v3H3"/></svg></button>
+<button class="flow-tool" id="tool-rangeDelta" title="固定区间 Delta · D" aria-label="固定区间 Delta" data-tool="rangeDelta"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2v20M12 5h8v3h-8m0 2H3v3h9m0 2h5v3h-5"/></svg></button>
+<button class="flow-tool" id="tool-avwap" title="锚定 VWAP · W" aria-label="锚定 VWAP" data-tool="avwap"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 17l4-7 4 4 5-8 5 3M3 15a2 2 0 1 0 .01 0"/></svg></button>
+<button class="flow-tool" id="tool-flowStats" title="区间订单流统计 · S" aria-label="区间订单流统计" data-tool="flowStats"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 8V3h5m8 0h5v5m0 8v5h-5m-8 0H3v-5m5-1v-4m4 4V7m4 8V9"/></svg></button>
+<hr>
+<button id="magnet" title="磁吸" aria-label="磁吸" ><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4h5v10a3 3 0 0 0 6 0V4h5v10a8 8 0 0 1-16 0zM4 9h5m6 0h5"/></svg></button>
+<button id="lock" title="锁定全部标注" aria-label="锁定全部标注" ><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg></button>
+<button id="visibility" title="显示或隐藏标注" aria-label="显示或隐藏标注" ><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12Q12 -3 22 12Q12 27 2 12M12 9a3 3 0 1 0 .01 0"/></svg></button>
+<button id="clear-drawings" title="清空标注（可撤销）" aria-label="清空标注（可撤销）" ><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h18M6 6l1 15h10l1-15M9 6V3h6v3M10 10v7m4-7v7"/></svg></button>
+</nav>
+<section id="workspace">
+<div class="ticker"><strong id="last">—</strong><span>Vol <b id="volume">—</b></span><span>Δ <b id="delta">—</b></span><span class="spacer"></span><span class="sell">● 卖</span><span class="buy">● 买</span><span class="gold">■ POC</span></div>
+<div id="chart"></div>
+<div id="tooltip" hidden></div>
+<div id="editor" hidden>
+<input type="color" id="drawing-color" value="#f1c36d" title="标注颜色">
+<label><select id="drawing-width"><option value="1" >1 px</option><option value="2" selected>2 px</option><option value="3" >3 px</option><option value="4" >4 px</option></select></label>
+<label><select id="drawing-style"><option value="solid" selected>实线</option><option value="dash" >虚线</option><option value="dot" >点线</option></select></label>
+<button id="rr-flip" hidden title="反转方向，保留止盈和止损距离"></button>
+<div id="rr-fields" hidden>
+<label>入场<input type="number" id="rr-entry"></label>
+<label>止盈<input type="number" id="rr-target"></label>
+<label>止损<input type="number" id="rr-stop"></label>
+<label>手数<input type="number" min="1" id="rr-lots"></label>
+</div>
+<button id="edit-text">改文字</button>
+<button id="delete-one" title="删除所选 Delete" aria-label="删除所选 Delete" ><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h18M6 6l1 15h10l1-15M9 6V3h6v3M10 10v7m4-7v7"/></svg></button>
+<button id="cancel-drawing" title="退出 Esc">完成</button>
+</div>
+<section id="flow-summary" hidden>
+  <h2><span id="flow-title"></span><button id="flow-close" aria-label="收起统计">×</button></h2>
+  <div id="flow-details"></div>
+</section>
+<div id="flow-hint" hidden></div>
+<div id="message" role="status"></div>
+</section>
+<aside id="help" hidden aria-labelledby="help-title">
+  <h2 id="help-title">绘图快捷键<button data-close aria-label="关闭帮助">×</button></h2>
+  <table>
+    <thead><tr><th scope="col">工具</th><th scope="col">快捷键</th></tr></thead>
+    <tbody>
+    <tr><td>趋势线</td><td><kbd>Alt+T</kbd></td></tr>
+    <tr><td>水平线</td><td><kbd>Alt+H</kbd></td></tr>
+    <tr><td>水平射线</td><td><kbd>Alt+R</kbd></td></tr>
+    <tr><td>垂直线</td><td><kbd>Alt+V</kbd></td></tr>
+    <tr><td>矩形</td><td><kbd>R</kbd></td></tr>
+    <tr><td>文字标注</td><td><kbd>T</kbd></td></tr>
+    <tr><td>测量尺</td><td><kbd>M</kbd></td></tr>
+    <tr><td>盈亏比 · 多 / 空</td><td><kbd>L</kbd> / <kbd>K</kbd></td></tr>
+    <tr><td>固定区间 VP</td><td><kbd>P</kbd></td></tr>
+    <tr><td>固定区间 Delta</td><td><kbd>D</kbd></td></tr>
+    <tr><td>锚定 VWAP</td><td><kbd>W</kbd></td></tr>
+    <tr><td>区间订单流统计</td><td><kbd>S</kbd></td></tr>
+    <tr><td>撤销 / 重做</td><td><kbd>Ctrl+Z</kbd> / <kbd>Ctrl+Y</kbd></td></tr>
+    <tr><td>删除选中对象</td><td><kbd>Delete</kbd></td></tr>
+    <tr><td>退出绘图</td><td><kbd>Esc</kbd></td></tr>
+    </tbody>
+  </table>
+<p>盈亏比 · 单击入场或横拖定宽。点击方向按钮反转多空，或拖动止损线越过入场价。拖动色块平移，左右端点改宽。TL 按每点每手 10,000 元估算，未计费用及滑点，仅作标注。</p>
+</aside>
+<aside id="layers" hidden>
+<h2>图层<button data-close aria-label="关闭图层">×</button></h2>
+<label>足迹数字<input id="numbers" type="checkbox" checked></label>
+<label>单柱 VP<input id="bar-volume" type="checkbox" checked></label>
+<label>单柱 Delta<input id="bar-delta" type="checkbox" checked></label>
+<label>单柱 POC<input id="poc" type="checkbox" checked></label>
+<label>可视范围 VP<input id="range-volume" type="checkbox" checked></label>
+<label>分钟成交量<input id="histogram" type="checkbox" checked></label>
+<label>对角失衡<input id="imbalance" type="checkbox" checked></label>
+<label>连续失衡<input id="stacked" type="checkbox" checked></label>
+<label>失衡延伸区<input id="extensions" type="checkbox" checked></label>
+<label>区间成交气泡<input id="bubbles" type="checkbox" checked></label>
+<label>网格线<input id="grid" type="checkbox" checked></label>
+<label>订单流分析<input type="checkbox" checked id="flow-visible"></label>
+<label>绘图标注<input id="drawings" type="checkbox" checked></label>
+</aside>
+<aside id="settings" hidden>
+<h2>图表设置<button data-close aria-label="关闭设置">×</button></h2>
+<h3>订单流工具</h3>
+<label>价值区 %<output for="value-area"></output><input id="value-area" type="range" min="50" max="100" step="1" value="70"></label>
+<label>VWAP 标准差带<select id="vwap-band"><option value="0">关闭</option><option value="1">±1 σ</option><option value="2">±2 σ</option></select></label>
+<p>区间分布按原始价位汇总。框选统计按原始成交价筛选，失衡数按当前合并档位和阈值计算。</p>
+<h3>足迹与分布</h3>
+<label>最大字号<output for="font-limit"></output><input id="font-limit" type="range" min="9" max="18" value="13" step="1"></label>
+<label>基础柱宽<output for="bar-width"></output><input id="bar-width" type="range" min="90" max="240" value="145" step="5"></label>
+<label>分布指数<output for="contrast"></output><input id="contrast" type="range" min="1" max="3" value="1.65" step="0.05"></label>
+<label>大额阈值 %<output for="highlight"></output><input id="highlight" type="range" min="40" max="100" value="75" step="5"></label>
+<h3>失衡与延伸</h3>
+<label>失衡比例<select id="imbalance-ratio"><option value="2" >200%</option><option value="3" selected>300%</option><option value="4" >400%</option></select></label>
+<label>连续档位<select id="stack-levels"><option value="2" >2 档</option><option value="3" selected>3 档</option><option value="4" >4 档</option></select></label>
+<label>延伸终止<select id="extension-mode"><option value="touch" selected>首次触碰</option><option value="close" >收盘突破</option><option value="none" >持续延伸</option></select></label>
+<h3>区间成交气泡</h3>
+<label>显示模式<select id="bubble-mode"><option value="overlay" selected>足迹叠加</option><option value="only" >仅气泡</option><option value="off" >关闭</option></select></label>
+<label>最小手数<input type="number" id="bubble-min" min="1" max="9999" value="30"></label>
+<label>大小 %<output for="bubble-size"></output><input id="bubble-size" type="range" min="60" max="150" value="100" step="10"></label>
+<label>透明度 %<output for="bubble-opacity"></output><input id="bubble-opacity" type="range" min="10" max="90" value="30" step="5"></label>
+<button id="bubble-toggle">关闭气泡</button>
+<h3>绘图</h3>
+<label>磁吸<select id="snap-mode"><option value="off" >关闭</option><option value="weak" selected>弱磁吸</option><option value="strong" >强磁吸</option></select></label>
+<p>吸附至开高低收、POC 和价格档。双击文字可修改，选中后拖动端点或整体移动。</p>
+<button id="defaults">恢复默认设置</button>
+<p>快照区间估算，非逐笔委托 · 每柱独立缩放 · Lightweight Charts™ 5.0.8</p>
+</aside>
+</main>
+<footer>
+<span id="status">连接中</span><small id="source"></small>
+<span id="drawing-status"></span><span class="spacer"></span>
+<span class="extra" id="updated"></span>
+<span hidden id="revision"></span>
+<button id="older">加载历史 <b id="count">0</b></button>
+<label><input id="follow" type="checkbox" checked>跟随最新</label>
+<button id="reset">回到最新 ↦</button>
+</footer>
+<dialog id="note"><form method="dialog">
+<h2>文字标注</h2><input aria-label="标注内容" maxlength="100" id="note-value" required autocomplete="off">
+<div><button value="ok" class="accept">确定</button><button value="cancel" formnovalidate>取消</button></div></form></dialog>
+<script src="/footprint-assets/lightweight-charts-5.0.8.js"></script>
+<script type="module" src="/footprint-assets/footprint.js"></script>
+</body></html>

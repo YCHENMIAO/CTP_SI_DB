@@ -1,0 +1,102 @@
+// Rebuild one closed minute from LAST ticks. Both live and replay use this function.
+def flowMinuteV1(path,d,sym,ts){
+ src=loadTable(path,`orderflow_tick)
+ z=select * from src where TradingDay=d,InstrumentID=sym,AlgorithmVersion=1,EventTime>=ts,EventTime<ts+60000 order by EventTime
+ if(!rows(z)){throw "Order flow minute missing from DFS"}
+ vol=sum(z.VolumeDelta)
+ m=minute(ts)
+ if(vol==0 && startsWith(string(sym),"TL") && !(m>=09:30m && m<11:30m) && !(m>=13:00m && m<15:15m)){
+  return 0
+ }
+ px=exec LastPrice from z where LastPrice>0,LastPrice<1000000000
+ op=double(NULL)
+ hi=op
+ lo=op
+ cl=op
+ if(size(px)>0){op=first(px);hi=max(px);lo=min(px);cl=last(px)}
+ ft=first(z.EventTime)
+ lt=last(z.EventTime)
+ // Historical tick schema contains no local receive timestamp.
+ missingTime=timestamp(NULL)
+ bv=sum(z.BuyVolume)
+ sv=sum(z.SellVolume)
+ uv=sum(z.UnclassifiedVolume)
+ levels=table(flatten(z.PriceLevels) as lvl,flatten(z.BuyVolumes) as b,flatten(z.SellVolumes) as a)
+ g=select sum(b) as buys,sum(a) as sells,int(count(*)) as cnt from levels where !isNull(lvl) group by lvl order by lvl
+ n=rows(g)
+ base=0l
+ buys=[00l]
+ sells=[00l]
+ if(n>0){
+  base=first(g.lvl)
+  span=int(last(g.lvl)-base+1)
+  if(span>65535 || span<=0){throw "Footprint span overflow"}
+  buys=take(0l,span)
+  sells=take(0l,span)
+  buys[g.lvl-base]=g.buys
+  sells[g.lvl-base]=g.sells
+ }
+ if(vol!=bv+sv+uv || (n>0 && (sum(buys)!=bv || sum(sells)!=sv)) || (n==0 && bv+sv!=0)){throw "Minute volume mismatch"}
+ pt=first(z.PriceTick)
+ gen=now()
+ rev=long(now(true))
+ out=select top 0 * from loadTable(path,`bar_1m)
+ tableInsert(out,d,sym,first(z.ExchangeID),ts,op,hi,lo,cl,long(last(z.Volume)),last(z.Turnover),last(z.OpenInterest),long(rows(z)),ft,missingTime,long(ft),lt,missingTime,long(lt),vol,sum(z.TurnoverDelta),sum(z.OpenInterestDelta),bv,sv,bv-sv,uv,1)
+ tableInsert(loadTable(path,`bar_1m),out)
+ out=select top 0 * from loadTable(path,`footprint_1m)
+ tableInsert(out,d,sym,ts,pt,first(z.VolumeMultiple),base,arrayVector([size(buys)],buys),arrayVector([size(sells)],sells),bv-sv,bv+sv,uv,sum(z.QueueSlackVolume),max(z.ExpansionTicks),1,lt,missingTime,long(lt),gen)
+ tableInsert(loadTable(path,`footprint_1m),out)
+ if(n>0){
+  out=select top 0 * from loadTable(path,`vp_1m)
+  tableInsert(out,take(d,n),take(sym,n),take(ts,n),take(rev,n),g.lvl,g.lvl*pt,g.buys+g.sells,g.cnt)
+  tableInsert(loadTable(path,`vp_1m),out)
+ }
+ out=select top 0 * from loadTable(path,`vp_1m_manifest)
+ tableInsert(out,d,sym,ts,rev,pt,pt,vol,uv,int(n),ft,missingTime,long(ft),lt,missingTime,long(lt),gen)
+ tableInsert(loadTable(path,`vp_1m_manifest),out)
+ return 1
+}
+
+def flowDirtyV1(qName,stName,msg){
+ q=objByName(qName)
+ watermark=long(getPersistenceMeta(objByName(stName)).totalSize)
+ keys=select distinct TradingDay as d,InstrumentID as sym,bar(EventTime,60000) as ts from msg where AlgorithmVersion=1
+ if(rows(keys)>0){tableInsert(q,keys.d,keys.sym,keys.ts,take(watermark,rows(keys)))}
+}
+def flowDrainV1(path,qName,topic){
+ q=objByName(qName)
+ if(!rows(q)){return 0}
+ ack=getTopicProcessedOffset(topic)+1
+ cutoff=now()-62000
+ todo=select top 128 * from q where ts<=cutoff,mark<=ack order by ts
+ for(i in 0:rows(todo)){
+  flowMinuteV1(path,todo.d[i],todo.sym[i],todo.ts[i])
+  dd=todo.d[i]
+  ss=todo.sym[i]
+  tt=todo.ts[i]
+  mm=todo.mark[i]
+  delete from q where d=dd,sym=ss,ts=tt,mark=mm
+ }
+ return rows(todo)
+}
+def flowWorkerV1(path,qName,topic){
+ do{
+  if(!defined(qName,SHARED)){break}
+  try{
+   n=flowDrainV1(path,qName,topic)
+   if(n<128){sleep(250)}
+  }catch(ex){
+   print(ex)
+   sleep(2000)
+  }
+ }while(true)
+}
+def flowReplayV1(path,dd,ss){
+ src=loadTable(path,`orderflow_tick)
+ cutoff=now()-62000
+ slots=exec distinct bar(EventTime,60000) from src where TradingDay=dd,InstrumentID=ss,AlgorithmVersion=1
+ for(tt in slots){
+  if(tt<=cutoff){flowMinuteV1(path,dd,ss,tt)}
+ }
+ return true
+}

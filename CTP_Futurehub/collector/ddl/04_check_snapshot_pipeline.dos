@@ -1,0 +1,4 @@
+workers=getStreamingStat().subWorkers
+sub=select * from workers where endsWith(string(topic),suffix)
+if(rows(sub)!=1 || sub.batchSize[0]!=1000 || !sub.msgAsTable[0] || !sub.persistOffset[0] || sub.failedMsgCount[0]>0){throw "Snapshot subscription unavailable or failed"}
+true

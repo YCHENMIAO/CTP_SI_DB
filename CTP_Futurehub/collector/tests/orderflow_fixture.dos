@@ -1,0 +1,10 @@
+dbPath="dfs://flow_fixture_153345"
+if(!existsDatabase(dbPath)){
+ fixture=database(dbPath,RANGE,2019.01.01 2036.01.01,engine="TSDB")
+ for(n in `bar_1m`footprint_1m`vp_1m`vp_1m_manifest){
+  src=loadTable("dfs://market_tick",n)
+  fixture.createPartitionedTable(select top 0 * from src,n,`tradingDay,sortColumns=schema(src).sortColumns,keepDuplicates=LAST)
+ }
+}
+streamName="flow_fixture_stream_153345"
+action="flow_fixture_dfs_153345"

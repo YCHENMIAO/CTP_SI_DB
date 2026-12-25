@@ -1,0 +1,14 @@
+# 经纪商编号
+brokerId,
+# 交易用户，当前同时作为投资者编号
+userId,
+# 交易密码
+passwd,
+# 交易前置，格式为 tcp://主机:端口
+TradeFront,
+# 客户端应用标识
+appid,
+# 客户端授权码
+authcode,
+# 产品标识，可留空
+product,

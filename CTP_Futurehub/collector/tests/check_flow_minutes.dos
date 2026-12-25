@@ -1,0 +1,34 @@
+// Compare one fixture day against the existing C++ baseline in read-only mode.
+def compareFlow18(path,name,cols){
+ t=loadTable(path,name)
+ x=select * from t where tradingDay=2026.09.17,symbol=`TL2703 order by barStart
+ return x
+}
+for(n in `bar_1m`footprint_1m){
+ if(n=="bar_1m"){cols=`barStart`open`high`low`close`tickCount`volume`buyVolume`sellVolume`delta`unclassifiedVolume}else{cols=`barStart`baseLevel`buyVolumes`sellVolumes`delta`totalVolume`unclassifiedVolume`queueSlackVolume`expansionTicks}
+ ref=compareFlow18("dfs://market_tick",n,cols)
+ actual=compareFlow18("dfs://flow_fixture_153345",n,cols)
+ if(rows(ref)!=251 || rows(actual)!=251){throw "Minute count mismatch"}
+ for(c in cols){
+  if(!eqObj(ref[c],actual[c])){throw "Minute mismatch "+n+" "+c}
+ }
+ print(n+" OK")
+}
+def activeVp18(path){
+ t=loadTable(path,`vp_1m_manifest)
+ v=loadTable(path,`vp_1m)
+ m=select max(revision) as revision from t where tradingDay=2026.09.17,symbol=`TL2703 group by barStart
+ x=select * from v where tradingDay=2026.09.17,symbol=`TL2703
+ return select barStart,levelIndex,priceLevel,volume,tickCount from ej(x,m,`barStart`revision) order by barStart,levelIndex
+}
+ref=activeVp18("dfs://market_tick")
+actual=activeVp18("dfs://flow_fixture_153345")
+for(c in ref.columnNames()){
+ if(!eqObj(ref[c],actual[c])){throw "VP mismatch "+c}
+}
+print(rows(actual))
+true
+sample=loadTable("dfs://flow_fixture_153345",`bar_1m)
+corrected=exec volume from sample where tradingDay=2026.12.16,symbol=`TL2706,barStart=2026.12.16T09:30:00.000
+if(size(corrected)!=1 || first(corrected)!=8){throw "Late correction mismatch"}
+true

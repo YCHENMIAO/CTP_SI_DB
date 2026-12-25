@@ -1,0 +1,6 @@
+// Stop only the isolated fixture subscription workers after async validation.
+if(exec count(*) from flow_fixture_stream_153345_pending_v1){throw "Fixture still draining"}
+unsubscribeTable(tableName="flow_fixture_stream_153345",actionName="flow_fixture_dfs_153345_minutes_v1")
+unsubscribeTable(tableName="flow_fixture_stream_153345",actionName="flow_fixture_dfs_153345")
+undef("flow_fixture_stream_153345_pending_v1",SHARED)
+true

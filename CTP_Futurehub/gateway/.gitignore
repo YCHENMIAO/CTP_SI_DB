@@ -1,0 +1,3 @@
+build/
+config/ddb.local.conf
+*.log
